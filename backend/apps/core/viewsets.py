@@ -1,8 +1,16 @@
-from django.db.models import QuerySet
-from rest_framework import viewsets
+from django.db import transaction
+from django.db.models import ProtectedError, QuerySet
+from rest_framework import status, viewsets
+from rest_framework.exceptions import APIException
 
 from apps.core.permissions import OrgRolePermission
 from apps.core.tenancy import resolve_membership
+
+
+class Conflict(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "Other records still refer to this one, so it can't be deleted."
+    default_code = "protected"
 
 
 class OrgScopedViewSetMixin:
@@ -43,6 +51,15 @@ class OrgScopedViewSetMixin:
 
     def perform_create(self, serializer):
         serializer.save(organization=self.organization)
+
+    def perform_destroy(self, instance):
+        # A row still referenced through a PROTECT foreign key (a prospect or unit with a
+        # lease) used to surface as a 500; answer 409 and keep it.
+        try:
+            with transaction.atomic():
+                super().perform_destroy(instance)
+        except ProtectedError:
+            raise Conflict() from None
 
 
 class OrgScopedModelViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
