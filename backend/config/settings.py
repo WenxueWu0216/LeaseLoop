@@ -162,6 +162,8 @@ INVITE_TTL_HOURS = int(env("INVITE_TTL_HOURS", "72"))
 EMAIL_BACKEND = env("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
 EMAIL_HOST = env("EMAIL_HOST", "localhost")
 EMAIL_PORT = int(env("EMAIL_PORT", "25"))
+# For django.core.mail.backends.filebased.EmailBackend (the end-to-end tests read invites here).
+EMAIL_FILE_PATH = env("EMAIL_FILE_PATH", str(BASE_DIR / "tmp" / "mail"))
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "LeaseLoop <no-reply@leaseloop.local>")
 
 # OpenID Connect single sign-on (password login keeps working alongside it). The local
