@@ -125,13 +125,18 @@ chain and reported 22 before and 16 after.
 
 | Advisory | Package | Severity | Why it's accepted |
 |---|---|---|---|
-| GHSA-wrjc-x8rr-h8h6 | react-router 6.30 | moderate | Open redirect when a path passed to `<Link>`/`navigate()` comes from an attacker. Every navigation target in the app is a string constant or a numeric ID from our own API. The fix requires React Router 7 |
-| GHSA-337j-9hxr-rhxg | react-router 6.30 | moderate | Affects server-side rendering hydration; the app is client-rendered only |
 | GHSA-g3hv-75wg-m249 | minimatch (via typescript-eslint) | moderate | ReDoS on glob patterns at lint time only; the patterns are our own ESLint config. The latest typescript-eslint still depends on the affected range |
 | GHSA-gcqx-w48m-w2h4 | deepmerge (via Jest) | low | Prototype pollution when merging Jest configuration that we write ourselves; test-time only |
 
 Semgrep's free rulesets did **not** flag `pickle.loads(request.body)` or `@csrf_exempt` in
 the planted file, so the scan complements code review rather than replacing it.
+
+In December 2026 new advisories made `npm audit --audit-level=high` fail: cross-spawn
+(critical, via ESLint and Jest), ws (high) and a ReDoS in React Router 6 (high,
+GHSA-x8j4-g9rr-8j87). `npm audit fix` updated cross-spawn and ws, and react-router-dom went
+from 6.30.6 to 7.18.7, which also fixes the two React Router advisories that were accepted
+above. The remaining advisories are moderate, in test and lint tooling (Jest, glob,
+minimatch).
 
 ## Performance cost
 
