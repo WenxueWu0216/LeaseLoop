@@ -50,7 +50,7 @@ test("owner changes a role", async () => {
     { method: "PATCH", path: "/api/memberships/2/", body: { ...members[1], role: "PROPERTY_MANAGER", role_label: "Manager" } },
   ]);
   fireEvent.change(await screen.findByLabelText("Role for ana@example.com"), { target: { value: "PROPERTY_MANAGER" } });
-  await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+  expect(await screen.findByRole("status")).toHaveTextContent("ana@example.com is now Manager.");
   expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ role: "PROPERTY_MANAGER" });
 });
 

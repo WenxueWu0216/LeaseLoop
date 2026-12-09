@@ -88,9 +88,12 @@ export function TeamPage() {
                         className="rounded border px-2 py-1"
                         value={m.role}
                         onChange={(e) => {
+                          // Read the choice now: the controlled select snaps back to the
+                          // saved role until the refetch, so e.target changes under us.
+                          const next = e.target.value as Role;
                           setError("");
-                          actions.changeRole.mutate({ id: m.id, role: e.target.value as Role }, {
-                            onSuccess: () => setNotice(`${m.user.email} is now ${ROLE_LABELS[e.target.value as Role]}.`),
+                          actions.changeRole.mutate({ id: m.id, role: next }, {
+                            onSuccess: () => setNotice(`${m.user.email} is now ${ROLE_LABELS[next]}.`),
                             onError,
                           });
                         }}
