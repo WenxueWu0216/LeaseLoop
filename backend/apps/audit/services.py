@@ -57,7 +57,9 @@ def record_change(request, action: str, instance: models.Model, changes: dict) -
     )
 
 
-def record_login(request, *, success: bool, email: str, user: User | None = None) -> None:
+def record_login(
+    request, *, success: bool, email: str, user: User | None = None, method: str = "password"
+) -> None:
     """One row per org the account belongs to, so each org's managers see its logins."""
     email = (email or "").strip()[:254]
     if user is None and email:
@@ -70,6 +72,8 @@ def record_login(request, *, success: bool, email: str, user: User | None = None
         "object_type": "accounts.user",
         "object_id": str(user.pk) if user else "",
         "ip": client_ip(request),
+        # Password logins keep the empty dict they always had.
+        "changes": {"method": method} if method != "password" else {},
     }
     AuditEvent.objects.bulk_create(
         [AuditEvent(organization_id=org_id, **common) for org_id in org_ids or [None]]

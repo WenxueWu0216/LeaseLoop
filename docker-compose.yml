@@ -42,6 +42,8 @@ services:
       POSTGRES_HOST: postgres
       REDIS_URL: redis://redis:6379/0
       RUN_MIGRATIONS: "1"
+      # Used only when OIDC_ENABLED=true; Django reaches Keycloak on the compose network.
+      OIDC_DISCOVERY_URL: ${OIDC_DISCOVERY_URL:-http://keycloak:8080/realms/leaseloop/.well-known/openid-configuration}
     command: python manage.py runserver 0.0.0.0:8000
     ports: ["8000:8000"]
 
@@ -52,6 +54,25 @@ services:
   celery-beat:
     <<: *backend
     command: celery -A config beat -l info -s /tmp/celerybeat-schedule
+
+  # Local OpenID Connect provider for single sign-on (free, no account needed):
+  #   docker compose --profile sso up
+  # then set OIDC_ENABLED=true in .env. Admin console: http://localhost:8080 (admin/admin).
+  # Demo users from keycloak/leaseloop-realm.json sign in with password "keycloak-demo".
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    profiles: [sso]
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # Browsers reach Keycloak at localhost:8080, Django at keycloak:8080. Tokens are
+      # issued for the browser-facing URL; back-channel calls follow the request host.
+      KC_HOSTNAME: http://localhost:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    ports: ["8080:8080"]
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
 
   frontend:
     build: ./frontend

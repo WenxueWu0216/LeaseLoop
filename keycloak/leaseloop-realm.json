@@ -1,0 +1,80 @@
+{
+  "realm": "leaseloop",
+  "displayName": "LeaseLoop (local development)",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "clients": [
+    {
+      "clientId": "leaseloop",
+      "name": "LeaseLoop",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "leaseloop-dev-secret",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:5173/api/auth/oidc/callback/",
+        "http://127.0.0.1:5173/api/auth/oidc/callback/"
+      ],
+      "webOrigins": ["http://localhost:5173", "http://127.0.0.1:5173"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173/*"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "owner@org1.demo",
+      "email": "owner@org1.demo",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Olivia",
+      "lastName": "Owner",
+      "credentials": [{ "type": "password", "value": "keycloak-demo", "temporary": false }]
+    },
+    {
+      "username": "manager@org1.demo",
+      "email": "manager@org1.demo",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Morgan",
+      "lastName": "Manager",
+      "credentials": [{ "type": "password", "value": "keycloak-demo", "temporary": false }]
+    },
+    {
+      "username": "agent1@org1.demo",
+      "email": "agent1@org1.demo",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Avery",
+      "lastName": "Agent",
+      "credentials": [{ "type": "password", "value": "keycloak-demo", "temporary": false }]
+    },
+    {
+      "username": "viewer@org1.demo",
+      "email": "viewer@org1.demo",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Riley",
+      "lastName": "Viewer",
+      "credentials": [{ "type": "password", "value": "keycloak-demo", "temporary": false }]
+    },
+    {
+      "username": "unverified@example.com",
+      "email": "unverified@example.com",
+      "emailVerified": false,
+      "enabled": true,
+      "firstName": "Una",
+      "lastName": "Verified",
+      "credentials": [{ "type": "password", "value": "keycloak-demo", "temporary": false }]
+    }
+  ]
+}

@@ -1,7 +1,14 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from apps.accounts.auth import LoginView, LogoutView, RefreshView
+from apps.accounts.auth import (
+    LoginView,
+    LogoutView,
+    OIDCCallbackView,
+    OIDCConfigView,
+    OIDCLoginView,
+    RefreshView,
+)
 from apps.accounts.views import (
     AcceptInviteView,
     InvitationViewSet,
@@ -34,6 +41,9 @@ urlpatterns = [
     path("auth/refresh/", RefreshView.as_view(), name="token-refresh"),
     path("auth/logout/", LogoutView.as_view(), name="logout"),
     path("auth/me/", me, name="me"),
+    path("auth/oidc/config/", OIDCConfigView.as_view(), name="oidc-config"),
+    path("auth/oidc/login/", OIDCLoginView.as_view(), name="oidc-login"),
+    path("auth/oidc/callback/", OIDCCallbackView.as_view(), name="oidc-callback"),
     path("auth/invitations/<str:token>/", InvitePreviewView.as_view(), name="invite-preview"),
     path("auth/invitations/<str:token>/accept/", AcceptInviteView.as_view(), name="invite-accept"),
     path("webhooks/", include("apps.integrations.urls")),
