@@ -26,7 +26,10 @@ def bearer(token):
 
 def test_login_returns_short_lived_access_and_httponly_refresh_cookie(agent):
     client = APIClient()
-    resp = login(client, agent)
+    # simplejwt reads the clock separately for "iat" and "exp"; with a running clock the two
+    # can straddle a second boundary and differ by 899 s. Freeze it to test the lifetime.
+    with freeze_time(timezone.now()):
+        resp = login(client, agent)
     assert resp.status_code == 200 and set(resp.data) == {"access"}  # refresh never in the body
     claims = jwt.decode(resp.data["access"], options={"verify_signature": False})
     assert claims["exp"] - claims["iat"] == 15 * 60
