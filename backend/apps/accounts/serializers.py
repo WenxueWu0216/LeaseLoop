@@ -1,7 +1,7 @@
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from .models import Membership, Organization, User
+from .models import Invitation, Membership, Organization, User
 from .roles import capabilities_for
 
 
@@ -18,43 +18,47 @@ class UserSummarySerializer(serializers.ModelSerializer):
 
 
 class MembershipSerializer(serializers.ModelSerializer):
+    """Team member. Only the role is writable; people join through invites."""
+
     user = UserSummarySerializer(read_only=True)
     role_label = serializers.CharField(source="get_role_display", read_only=True)
-    email = serializers.EmailField(write_only=True)
-    first_name = serializers.CharField(write_only=True, required=False, default="")
-    last_name = serializers.CharField(write_only=True, required=False, default="")
 
     class Meta:
         model = Membership
-        fields = [
-            "id",
-            "user",
-            "role",
-            "role_label",
-            "email",
-            "first_name",
-            "last_name",
-            "created_at",
-        ]
+        fields = ["id", "user", "role", "role_label", "created_at"]
         read_only_fields = ["created_at"]
 
-    def create(self, validated_data):
-        org = validated_data["organization"]
-        user, _ = User.objects.get_or_create(
-            email=validated_data.pop("email").lower(),
-            defaults={
-                "first_name": validated_data.pop("first_name", ""),
-                "last_name": validated_data.pop("last_name", ""),
-            },
-        )
-        if Membership.objects.filter(user=user, organization=org).exists():
-            raise serializers.ValidationError({"email": "User is already a member."})
-        return Membership.objects.create(user=user, organization=org, role=validated_data["role"])
 
-    def update(self, instance, validated_data):
-        instance.role = validated_data.get("role", instance.role)
-        instance.save(update_fields=["role", "updated_at"])
-        return instance
+class InvitationSerializer(serializers.ModelSerializer):
+    invited_by = UserSummarySerializer(read_only=True)
+    status = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = Invitation
+        fields = ["id", "email", "role", "status", "invited_by", "created_at", "expires_at"]
+        read_only_fields = ["created_at", "expires_at"]
+
+
+class InvitePreviewSerializer(serializers.Serializer):
+    organization = serializers.CharField()
+    email = serializers.EmailField()
+    role = serializers.CharField()
+    role_label = serializers.CharField()
+    status = serializers.CharField()
+    expires_at = serializers.DateTimeField()
+    account_exists = serializers.BooleanField()
+
+
+class AcceptInviteSerializer(serializers.Serializer):
+    password = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False)
+    first_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    last_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
+
+
+class AcceptInviteResponse(serializers.Serializer):
+    organization = OrganizationSerializer()
+    role = serializers.CharField()
+    access = serializers.CharField(allow_null=True)
 
 
 class MyMembershipSerializer(serializers.ModelSerializer):

@@ -154,6 +154,15 @@ SIMPLE_JWT = {
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
 JWT_REFRESH_COOKIE = "ll_refresh"
+
+# Where people open the app; invite links point here.
+FRONTEND_URL = env("FRONTEND_URL", "http://localhost:5173")
+INVITE_TTL_HOURS = int(env("INVITE_TTL_HOURS", "72"))
+# Development prints email to the console; set EMAIL_BACKEND/EMAIL_HOST for real SMTP.
+EMAIL_BACKEND = env("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+EMAIL_HOST = env("EMAIL_HOST", "localhost")
+EMAIL_PORT = int(env("EMAIL_PORT", "25"))
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "LeaseLoop <no-reply@leaseloop.local>")
 # Off only for plain-http local development.
 JWT_REFRESH_COOKIE_SECURE = env_bool("JWT_REFRESH_COOKIE_SECURE", not DEBUG)
 

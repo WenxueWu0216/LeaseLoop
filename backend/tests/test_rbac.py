@@ -76,12 +76,12 @@ def test_managers_see_the_team_but_only_owners_change_it(
     assert manager_client.delete(url).status_code == 403
     assert (
         manager_client.post(
-            "/api/memberships/", {"email": "x@y.com", "role": "OWNER"}, format="json"
+            "/api/invitations/", {"email": "x@y.com", "role": "OWNER"}, format="json"
         ).status_code
         == 403
     )
     resp = owner_client.post(
-        "/api/memberships/", {"email": "new@agent.com", "role": "LEASING_AGENT"}, format="json"
+        "/api/invitations/", {"email": "new@agent.com", "role": "LEASING_AGENT"}, format="json"
     )
     assert resp.status_code == 201
 
