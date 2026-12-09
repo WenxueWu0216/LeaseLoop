@@ -37,6 +37,16 @@ def manager(org):
 
 
 @pytest.fixture
+def owner(org):
+    return MembershipFactory(organization=org, role=Membership.Role.OWNER).user
+
+
+@pytest.fixture
+def read_only(org):
+    return MembershipFactory(organization=org, role=Membership.Role.READ_ONLY).user
+
+
+@pytest.fixture
 def agent(org):
     return MembershipFactory(organization=org, role=Membership.Role.LEASING_AGENT).user
 
@@ -64,6 +74,16 @@ def manager_client(api_for, manager):
 @pytest.fixture
 def agent_client(api_for, agent):
     return api_for(agent)
+
+
+@pytest.fixture
+def owner_client(api_for, owner):
+    return api_for(owner)
+
+
+@pytest.fixture
+def read_only_client(api_for, read_only):
+    return api_for(read_only)
 
 
 @pytest.fixture

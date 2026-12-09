@@ -12,7 +12,7 @@ from rest_framework.response import Response
 
 from apps.audit import services as audit
 from apps.audit.models import AuditEvent
-from apps.core.permissions import IsManager
+from apps.core.permissions import require
 from apps.core.viewsets import OrgScopedModelViewSet, OrgScopedViewSetMixin
 from apps.properties.models import Unit
 
@@ -228,7 +228,7 @@ class ApplicationViewSet(ProspectChildMixin, OrgScopedModelViewSet):
         )
 
     @extend_schema(request=None, responses=serializers.ApplicationSerializer)
-    @action(detail=True, methods=["post"], permission_classes=[IsManager])
+    @action(detail=True, methods=["post"], permission_classes=[require("applications.approve")])
     def approve(self, request, pk=None):
         app = self.get_object()
         return self._transition(

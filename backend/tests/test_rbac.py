@@ -65,18 +65,25 @@ def test_agent_reads_but_cannot_write_properties_or_units(agent_client, org):
     assert agent_client.delete(f"/api/properties/{unit.property.pk}/").status_code == 403
 
 
-def test_only_managers_manage_team(manager_client, agent_client):
+def test_managers_see_the_team_but_only_owners_change_it(
+    manager_client, agent_client, owner_client, agent
+):
     assert agent_client.get("/api/memberships/").status_code == 403
-    resp = manager_client.post(
-        "/api/memberships/", {"email": "new@agent.com", "role": "LEASING_AGENT"}, format="json"
-    )
-    assert resp.status_code == 201
+    assert manager_client.get("/api/memberships/").status_code == 200
+    membership = agent.memberships.get()
+    url = f"/api/memberships/{membership.pk}/"
+    assert manager_client.patch(url, {"role": "PROPERTY_MANAGER"}, format="json").status_code == 403
+    assert manager_client.delete(url).status_code == 403
     assert (
-        agent_client.post(
-            "/api/memberships/", {"email": "x@y.com", "role": "PROPERTY_MANAGER"}, format="json"
+        manager_client.post(
+            "/api/memberships/", {"email": "x@y.com", "role": "OWNER"}, format="json"
         ).status_code
         == 403
     )
+    resp = owner_client.post(
+        "/api/memberships/", {"email": "new@agent.com", "role": "LEASING_AGENT"}, format="json"
+    )
+    assert resp.status_code == 201
 
 
 # --- prospects: agents see their own + unassigned ---
@@ -189,5 +196,11 @@ def test_me_endpoint_lists_memberships(agent_client, org):
         {
             "organization": {"id": org.pk, "name": org.name, "slug": org.slug},
             "role": Membership.Role.LEASING_AGENT,
+            "role_label": "Agent",
+            "capabilities": [
+                "inventory.read",
+                "records.read",
+                "records.write",
+            ],
         }
     ]

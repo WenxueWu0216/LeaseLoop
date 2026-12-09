@@ -2,6 +2,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from .models import Membership, Organization, User
+from .roles import capabilities_for
 
 
 class OrganizationSerializer(serializers.ModelSerializer):
@@ -18,13 +19,23 @@ class UserSummarySerializer(serializers.ModelSerializer):
 
 class MembershipSerializer(serializers.ModelSerializer):
     user = UserSummarySerializer(read_only=True)
+    role_label = serializers.CharField(source="get_role_display", read_only=True)
     email = serializers.EmailField(write_only=True)
     first_name = serializers.CharField(write_only=True, required=False, default="")
     last_name = serializers.CharField(write_only=True, required=False, default="")
 
     class Meta:
         model = Membership
-        fields = ["id", "user", "role", "email", "first_name", "last_name", "created_at"]
+        fields = [
+            "id",
+            "user",
+            "role",
+            "role_label",
+            "email",
+            "first_name",
+            "last_name",
+            "created_at",
+        ]
         read_only_fields = ["created_at"]
 
     def create(self, validated_data):
@@ -48,10 +59,15 @@ class MembershipSerializer(serializers.ModelSerializer):
 
 class MyMembershipSerializer(serializers.ModelSerializer):
     organization = OrganizationSerializer(read_only=True)
+    role_label = serializers.CharField(source="get_role_display", read_only=True)
+    capabilities = serializers.SerializerMethodField()
 
     class Meta:
         model = Membership
-        fields = ["organization", "role"]
+        fields = ["organization", "role", "role_label", "capabilities"]
+
+    def get_capabilities(self, membership) -> list[str]:
+        return capabilities_for(membership.role)
 
 
 class MeSerializer(serializers.ModelSerializer):
