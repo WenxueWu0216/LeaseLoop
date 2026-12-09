@@ -1,7 +1,7 @@
 from django.db.models import QuerySet
 from rest_framework import viewsets
 
-from apps.core.permissions import IsOrgMember
+from apps.core.permissions import OrgRolePermission
 from apps.core.tenancy import resolve_membership
 
 
@@ -10,10 +10,12 @@ class OrgScopedViewSetMixin:
 
     Objects outside the org are simply absent from the queryset, so detail
     routes return 404 rather than 403 and never leak existence.
-    Subclasses add role-based narrowing in ``scope_for_agent``.
+    Writes need ``write_capability`` and reads ``read_capability`` (see
+    ``apps.accounts.roles``). Roles without ``records.all`` (agents) get the narrowing
+    subclasses define in ``scope_for_agent``.
     """
 
-    permission_classes = [IsOrgMember]
+    permission_classes = [OrgRolePermission]
 
     @property
     def membership(self):
@@ -25,7 +27,7 @@ class OrgScopedViewSetMixin:
 
     def get_queryset(self) -> QuerySet:
         qs = super().get_queryset().filter(organization=self.organization)
-        if not self.membership.is_manager:
+        if not self.membership.sees_all_records:
             qs = self.scope_for_agent(qs)
         return qs
 

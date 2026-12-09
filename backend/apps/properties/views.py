@@ -1,4 +1,4 @@
-from apps.core.permissions import IsManagerOrReadOnly
+from apps.core.permissions import InventoryPermission
 from apps.core.viewsets import OrgScopedModelViewSet
 
 from .filters import PolicyFilter, UnitFilter
@@ -9,7 +9,7 @@ from .serializers import PropertyPolicySerializer, PropertySerializer, UnitSeria
 class PropertyViewSet(OrgScopedModelViewSet):
     queryset = Property.objects.order_by("name")
     serializer_class = PropertySerializer
-    permission_classes = [IsManagerOrReadOnly]
+    permission_classes = [InventoryPermission]
 
 
 class UnitViewSet(OrgScopedModelViewSet):
@@ -17,11 +17,11 @@ class UnitViewSet(OrgScopedModelViewSet):
     serializer_class = UnitSerializer
     filterset_class = UnitFilter
     ordering_fields = ["rent", "available_from", "beds"]
-    permission_classes = [IsManagerOrReadOnly]
+    permission_classes = [InventoryPermission]
 
 
 class PropertyPolicyViewSet(OrgScopedModelViewSet):
     queryset = PropertyPolicy.objects.order_by("topic", "id")
     serializer_class = PropertyPolicySerializer
     filterset_class = PolicyFilter
-    permission_classes = [IsManagerOrReadOnly]
+    permission_classes = [InventoryPermission]

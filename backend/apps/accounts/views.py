@@ -4,7 +4,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from apps.core.permissions import IsManager
+from apps.core.permissions import OrgRolePermission
 from apps.core.viewsets import OrgScopedViewSetMixin
 
 from .models import Membership
@@ -18,6 +18,13 @@ def me(request):
     return Response(MeSerializer(request.user).data)
 
 
+class TeamPermission(OrgRolePermission):
+    """Owners and managers see the team; only owners change it."""
+
+    default_read = "team.view"
+    default_write = "team.manage"
+
+
 class MembershipViewSet(
     OrgScopedViewSetMixin,
     mixins.ListModelMixin,
@@ -27,8 +34,8 @@ class MembershipViewSet(
     mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
-    """Team management: managers only."""
+    """Team management: owners change it, managers can see it."""
 
     queryset = Membership.objects.select_related("user").order_by("id")
     serializer_class = MembershipSerializer
-    permission_classes = [IsManager]
+    permission_classes = [TeamPermission]

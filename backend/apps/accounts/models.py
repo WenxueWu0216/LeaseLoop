@@ -55,9 +55,13 @@ class User(AbstractUser):
 
 
 class Membership(TimeStampedModel):
+    # Stored values of the two original roles are kept so existing rows and tokens stay
+    # valid; the labels are what people see.
     class Role(models.TextChoices):
-        PROPERTY_MANAGER = "PROPERTY_MANAGER", "Property manager"
-        LEASING_AGENT = "LEASING_AGENT", "Leasing agent"
+        OWNER = "OWNER", "Owner"
+        PROPERTY_MANAGER = "PROPERTY_MANAGER", "Manager"
+        LEASING_AGENT = "LEASING_AGENT", "Agent"
+        READ_ONLY = "READ_ONLY", "Read-only"
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="memberships")
     organization = models.ForeignKey(
@@ -70,9 +74,24 @@ class Membership(TimeStampedModel):
             models.UniqueConstraint(fields=["user", "organization"], name="uniq_membership"),
         ]
 
+    def can(self, capability: str) -> bool:
+        from .roles import has_capability
+
+        return has_capability(self.role, capability)
+
+    @property
+    def is_owner(self) -> bool:
+        return self.role == self.Role.OWNER
+
     @property
     def is_manager(self) -> bool:
-        return self.role == self.Role.PROPERTY_MANAGER
+        """Manager-level: runs the whole org (owners included)."""
+        return self.role in (self.Role.OWNER, self.Role.PROPERTY_MANAGER)
+
+    @property
+    def sees_all_records(self) -> bool:
+        """False for agents, whose lists are narrowed to their own and unassigned work."""
+        return self.can("records.all")
 
     def __str__(self) -> str:
         return f"{self.user} @ {self.organization} ({self.role})"
