@@ -163,6 +163,26 @@ EMAIL_BACKEND = env("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBac
 EMAIL_HOST = env("EMAIL_HOST", "localhost")
 EMAIL_PORT = int(env("EMAIL_PORT", "25"))
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "LeaseLoop <no-reply@leaseloop.local>")
+
+# OpenID Connect single sign-on (password login keeps working alongside it). The local
+# Keycloak realm in keycloak/ matches the defaults below; for Google use
+# https://accounts.google.com/.well-known/openid-configuration and your own client.
+OIDC_ENABLED = env_bool("OIDC_ENABLED", False)
+OIDC_PROVIDER_NAME = env("OIDC_PROVIDER_NAME", "Keycloak")
+OIDC_DISCOVERY_URL = env(
+    "OIDC_DISCOVERY_URL",
+    "http://localhost:8080/realms/leaseloop/.well-known/openid-configuration",
+)
+OIDC_CLIENT_ID = env("OIDC_CLIENT_ID", "leaseloop")
+OIDC_CLIENT_SECRET = env("OIDC_CLIENT_SECRET")
+OIDC_SCOPES = env("OIDC_SCOPES", "openid email profile")
+# Must be registered with the provider. It is on the app's own origin (the dev proxy
+# forwards /api) so the refresh cookie set by the callback belongs to the app.
+OIDC_REDIRECT_URI = (
+    env("OIDC_REDIRECT_URI") or f"{FRONTEND_URL.rstrip('/')}/api/auth/oidc/callback/"
+)
+if OIDC_ENABLED and not OIDC_CLIENT_SECRET:
+    raise ImproperlyConfigured("OIDC_ENABLED needs OIDC_CLIENT_SECRET.")
 # Off only for plain-http local development.
 JWT_REFRESH_COOKIE_SECURE = env_bool("JWT_REFRESH_COOKIE_SECURE", not DEBUG)
 

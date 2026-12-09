@@ -156,3 +156,20 @@ class Invitation(TimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.email} -> {self.organization} ({self.role}, {self.status})"
+
+
+class ExternalIdentity(TimeStampedModel):
+    """Links an OpenID Connect subject (issuer + sub) to a local user."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="external_identities")
+    issuer = models.CharField(max_length=255)
+    subject = models.CharField(max_length=255)
+    last_login_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["issuer", "subject"], name="uniq_external_identity"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user} via {self.issuer}"
