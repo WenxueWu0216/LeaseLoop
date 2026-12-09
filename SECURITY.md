@@ -47,10 +47,14 @@ flowchart LR
 |---|---|---|---|
 | Password guessing | 5 login attempts/min per client IP and 5/min per account (any IP, case-insensitive); counters in Redis so all workers share them | `backend/apps/core/throttling.py`, `LoginView` in `backend/apps/accounts/auth.py` | `tests/test_throttling.py` |
 | Rate-limit bypass with a forged client IP | Client IP comes from the TCP peer; `X-Forwarded-For` is trusted only for `NUM_PROXIES` hops (default 0) | `REST_FRAMEWORK["NUM_PROXIES"]` in `backend/config/settings.py` | `test_spoofed_x_forwarded_for_does_not_reset_the_ip_budget` |
-| Stolen access token reused for long | Access tokens live 15 minutes and are held in memory only, never in `localStorage` | `SIMPLE_JWT` in settings; `frontend/src/api/client.ts` | `test_expired_access_token_is_rejected`, `client.test.ts` |
+| Stolen access token reused for long | Access tokens live 15 minutes and are held in memory only, never in `localStorage`; removing a member or calling `revoke_all_credentials()` invalidates all of their access tokens, refresh tokens and admin sessions on the next request (per-user `token_version`) | `SIMPLE_JWT` in settings; `frontend/src/api/client.ts` | `test_expired_access_token_is_rejected`, `client.test.ts` |
 | Stolen refresh token | 7-day lifetime; HttpOnly, Secure, `SameSite=Strict` cookie scoped to `/api/auth/`; rotated on every use, and the old token is blacklisted, so a replay is rejected; logout blacklists it | `backend/apps/accounts/auth.py` | `tests/test_auth_jwt.py` (rotation, reuse, logout, expiry) |
 | Forged JWTs or sessions from a known secret key | Settings refuse to load with `DEBUG` off unless `DJANGO_SECRET_KEY` is a random value of 50+ characters | top of `backend/config/settings.py` | `test_settings_refuse_a_weak_secret_key_outside_debug` |
 | Forged webhook deliveries | Twilio: HMAC-SHA1 signature over the public URL and parameters, compared in constant time. SendGrid: secret URL token, compared in constant time | `backend/apps/integrations/signatures.py`, `views.py` | `tests/test_webhooks.py` |
+| Login CSRF / session fixation through SSO (attacker's code delivered to a victim) | The OIDC callback requires a `state` that matches a signed, 10-minute, HttpOnly cookie set when the victim's own browser started the login; PKCE (S256) binds the code to that browser | `backend/apps/accounts/oidc.py` | `test_state_mismatch_is_refused`, `test_callback_without_the_state_cookie_is_refused`, `test_tampered_state_cookie_is_refused` |
+| Forged or replayed ID tokens | Signature checked against the provider's JWKS (asymmetric algorithms only, never `none` or HS*), plus issuer, audience, `azp`, expiry and nonce | `verify_id_token` in `oidc.py` | `test_invalid_id_tokens_are_refused` (6 cases), `test_token_signed_by_another_key_is_refused`, `test_symmetric_algorithm_is_refused` |
+| Taking over an account by registering its email at the identity provider | An SSO identity is linked to an existing account by email only when the provider says the email is verified; afterwards it is matched by issuer + subject | `resolve_user` in `oidc.py` | `test_unverified_email_is_never_linked` |
+| Guessing or stealing invite links | 256-bit random tokens; only a SHA-256 is stored; single use, 72-hour expiry, revocable; accepting for an existing account needs its password or a session as that user | `backend/apps/accounts/services.py`, `AcceptInviteView` | `tests/test_team_and_invites.py` |
 | Legacy long-lived API tokens | DRF `TokenAuthentication` removed; `Authorization: Token …` is rejected | settings | `test_legacy_drf_token_scheme_is_not_accepted` |
 
 ### Tampering
@@ -70,6 +74,7 @@ flowchart LR
 |---|---|---|---|
 | A user denies changing a prospect or lease | Append-only `AuditEvent` with actor, org, action, object, changed fields (old and new values), client IP and timestamp, written in the same transaction as the change; covers API create/update/delete of prospects and leases, lease creation from an application and lease signing | `backend/apps/audit/` | `tests/test_audit.py` |
 | Login activity can't be traced | Login success and failure are recorded with IP, once per organization of the account; failures for unknown emails are kept without an org (admin only) | `record_login` in `backend/apps/audit/services.py` | `test_login_*` in `tests/test_audit.py` |
+| An owner denies changing someone's access | Append-only `AccessChange` rows for every invite sent, revoked and accepted, role change and removal, with actor, target, old role, new role, IP and time, written in the same transaction; readable by owners only | `backend/apps/audit/models.py`, `backend/apps/accounts/services.py` | `tests/test_team_and_invites.py` |
 | Rewriting the trail | `save()` on an existing event and `delete()` raise; the API is list/retrieve only (PUT/PATCH/DELETE → 405); the admin is read-only | `backend/apps/audit/models.py`, `views.py`, `admin.py` | `test_trail_is_append_only` |
 
 ### Information disclosure
@@ -96,7 +101,8 @@ flowchart LR
 
 | Threat | Mitigation | Code | Tests |
 |---|---|---|---|
-| Agent performing manager actions | `IsManager` on approvals, membership management and the audit trail | `backend/apps/core/permissions.py` | `tests/test_rbac.py`, `tests/test_audit.py` |
+| A role doing more than it should | One capability table per role (owner, manager, agent, read-only) checked by `OrgRolePermission`/`require()` on every org-scoped endpoint; a test walks every API route and fails if one lacks a role check | `backend/apps/accounts/roles.py`, `backend/apps/core/permissions.py` | `tests/test_permissions_matrix.py` (every role × endpoint × method, plus cross-tenant) |
+| Locking an organization out of its own administration | The last owner can't be demoted or removed (owner rows are locked while checking) | `backend/apps/accounts/services.py` | `test_last_owner_cannot_be_demoted_or_removed` |
 | Picking another organization through the header | `X-Organization` is honoured only for organizations the user belongs to; otherwise 404 | `backend/apps/core/tenancy.py` | `tests/test_tenancy.py` |
 | Prompt injection making the assistant act outside its role | Tool arguments are re-validated on the server (e.g. `book_tour` re-checks the slot); tools can't touch other organizations; injection phrases hand off to a person | `backend/apps/assistant/tools.py`, `guardrails.py` | `tests/test_assistant_*` |
 | Exploiting a known-vulnerable dependency | CI fails on Semgrep ERROR/WARNING findings, on any known-vulnerable Python package and on high/critical npm advisories | `security` job in `.github/workflows/ci.yml` | the job itself |
@@ -140,8 +146,9 @@ on writes. Details: [docs/perf.md](docs/perf.md#6-cost-of-the-security-hardening
   refresh token and uses it before the victim does, the attacker's chain continues and the
   victim is logged out at their next refresh. simplejwt blacklists the reused token but has
   no family tracking. Mitigations today: 7-day lifetime, HttpOnly cookie, rotation.
-- **Access tokens can't be revoked early.** Logout revokes the refresh token; an access
-  token already issued stays valid for up to 15 minutes.
+- **Logout revokes only that browser's refresh token.** Its access token stays valid for up
+  to 15 minutes. Removing a member (or `revoke_all_credentials()`) does revoke every token
+  at once; there is no "sign out everywhere" button for users yet.
 - **No CSP on the React app itself.** The policy covers what Django serves (API, admin,
   docs). The SPA is served by Vite in development and needs the same headers from whatever
   static host serves it in production. XSS in the SPA could call the API with the in-memory
@@ -149,8 +156,8 @@ on writes. Details: [docs/perf.md](docs/perf.md#6-cost-of-the-security-hardening
 - **Audit coverage is partial.** Only API changes to prospects and leases, lease creation
   from an application, lease signing and logins are recorded. Changes made by webhooks,
   Celery jobs, the assistant and status side effects done with `QuerySet.update()` (for
-  example a prospect becoming `APPLIED`) are not, nor are tours, applications or
-  memberships. Append-only is enforced by the ORM and the API, not by the database: anyone
+  example a prospect becoming `APPLIED`) are not, nor are tours or applications. Access
+  changes are in their own `AccessChange` log. Append-only is enforced by the ORM and the API, not by the database: anyone
   with direct database access can still alter rows. There is no retention policy or alerting.
 - **Rate-limit trade-offs.** Limits fail open while Redis is down. The per-account login
   limit lets anyone lock a known email out of logging in for up to a minute. Users behind
