@@ -115,7 +115,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "apps.accounts.tokens.VersionedJWTAuthentication",
         # Sessions stay for the Django admin and the browsable Swagger UI.
         "rest_framework.authentication.SessionAuthentication",
     ],

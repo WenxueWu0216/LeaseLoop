@@ -4,7 +4,8 @@ The access token (15 min) is returned in the response body and kept in memory by
 the browser client. The refresh token (7 days) only ever travels in an HttpOnly,
 SameSite=Strict cookie scoped to /api/auth/, so scripts in the page cannot read it
 and other sites cannot make the browser send it. Every refresh rotates it and
-blacklists the old one; logout blacklists the current one.
+blacklists the old one; logout blacklists the current one. Tokens carry the user's
+token version, so deprovisioning revokes all of them at once (see tokens.py).
 """
 
 from contextlib import suppress
@@ -18,7 +19,6 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.audit.services import record_login
@@ -28,6 +28,8 @@ from apps.core.throttling import (
     LoginUsernameThrottle,
     RefreshIPThrottle,
 )
+
+from .tokens import LoginSerializer, VersionedRefreshSerializer
 
 COOKIE_PATH = "/api/auth/"
 AccessResponse = inline_serializer("AccessResponse", {"access": serializers.CharField()})
@@ -91,9 +93,9 @@ class LoginView(AuthView):
     # Password guessing: 5/min per IP and 5/min per account (any IP).
     throttle_classes = [LoginIPThrottle, LoginUsernameThrottle]
 
-    @extend_schema(request=TokenObtainPairSerializer, responses=AccessResponse)
+    @extend_schema(request=LoginSerializer, responses=AccessResponse)
     def post(self, request):
-        serializer = TokenObtainPairSerializer(data=request.data, context={"request": request})
+        serializer = LoginSerializer(data=request.data, context={"request": request})
         try:
             serializer.is_valid(raise_exception=True)
         except AuthenticationFailed:  # wrong password, unknown or inactive account -> 401
@@ -117,7 +119,7 @@ class RefreshView(AuthView):
         token = refresh_token_from(request)
         if not token:
             raise InvalidToken("No refresh token.")
-        serializer = TokenRefreshSerializer(data={"refresh": token})
+        serializer = VersionedRefreshSerializer(data={"refresh": token})
         try:
             serializer.is_valid(raise_exception=True)
         except TokenError as exc:  # expired, blacklisted (reused) or tampered

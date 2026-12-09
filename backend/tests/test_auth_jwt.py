@@ -129,3 +129,64 @@ def test_session_auth_still_works_for_admin_and_swagger(db):
     assert client.get("/admin/").status_code == 200
     assert client.get("/api/docs/").status_code == 200
     assert client.get("/api/schema/").status_code == 200
+
+
+# --- revocation by token version ---
+
+
+def test_bumping_token_version_kills_access_and_refresh_tokens_at_once(agent):
+    from apps.accounts.tokens import revoke_all_credentials
+
+    client = APIClient()
+    resp = client.post(
+        "/api/auth/login/", {"email": agent.email, "password": "pass1234!"}, format="json"
+    )
+    access = resp.data["access"]
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+    assert client.get("/api/auth/me/").status_code == 200
+
+    assert revoke_all_credentials(agent) == 1  # the one refresh token from the login
+
+    assert client.get("/api/auth/me/").status_code == 401  # access token, before it expires
+    client.credentials()
+    assert client.post("/api/auth/refresh/").status_code == 401  # refresh cookie
+
+
+def test_revoked_refresh_token_is_refused_even_if_not_blacklisted(agent):
+    from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+
+    from apps.accounts.tokens import VersionedRefreshToken
+
+    refresh = VersionedRefreshToken.for_user(agent)
+    agent.token_version += 1
+    agent.save(update_fields=["token_version"])
+    assert not BlacklistedToken.objects.exists()
+    resp = APIClient().post("/api/auth/refresh/", {"refresh": str(refresh)}, format="json")
+    assert resp.status_code == 401
+
+
+def test_revocation_ends_django_admin_sessions(db):
+    from django.test import Client
+
+    from apps.accounts.tokens import revoke_all_credentials
+
+    from .factories import UserFactory
+
+    admin = UserFactory(is_staff=True, is_superuser=True)
+    browser = Client()
+    browser.force_login(admin)
+    assert browser.get("/admin/").status_code == 200
+    revoke_all_credentials(admin)
+    assert browser.get("/admin/").status_code == 302  # back to the admin login page
+
+
+def test_tokens_from_before_versioning_still_work_until_revoked(agent):
+    from rest_framework_simplejwt.tokens import RefreshToken
+
+    legacy = RefreshToken.for_user(agent)  # no "ver" claim: counts as version 0
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {legacy.access_token}")
+    assert client.get("/api/auth/me/").status_code == 200
+    agent.token_version = 1
+    agent.save(update_fields=["token_version"])
+    assert client.get("/api/auth/me/").status_code == 401
