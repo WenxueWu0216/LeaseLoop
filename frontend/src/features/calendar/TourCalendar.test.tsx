@@ -57,3 +57,11 @@ describe("optimistic reschedule", () => {
     expect(client.getQueryData<Paginated<Tour>>(["tours", range])?.results[0].start).toBe(base.start);
   });
 });
+
+test("read-only calendars don't offer dragging", () => {
+  const onReschedule = jest.fn();
+  render(<TourCalendar monday="2026-11-02" tours={[base]} onReschedule={onReschedule} readOnly />);
+  const card = screen.getByTestId("tour-7");
+  expect(card).toHaveClass("cursor-default");
+  expect(card).toHaveAttribute("aria-disabled", "true");
+});

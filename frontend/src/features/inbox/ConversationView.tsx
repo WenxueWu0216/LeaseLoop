@@ -4,7 +4,7 @@ import { useSendReply, useSuggestReply, useThread } from "../../api/hooks";
 import type { InboxRow } from "../../api/types";
 import { Badge, humanize } from "../../components/Badge";
 
-export function ConversationView({ conversation }: { conversation: InboxRow }) {
+export function ConversationView({ conversation, canReply = true }: { conversation: InboxRow; canReply?: boolean }) {
   const thread = useThread(conversation.id);
   const send = useSendReply(conversation.id);
   const suggest = useSuggestReply(conversation.id);
@@ -59,6 +59,9 @@ export function ConversationView({ conversation }: { conversation: InboxRow }) {
         </section>
       )}
 
+      {!canReply ? (
+        <p className="border-t p-3 text-sm text-slate-500">You have read-only access, so you can't reply.</p>
+      ) : (
       <form
         className="flex gap-2 border-t p-3"
         onSubmit={(e) => {
@@ -86,6 +89,7 @@ export function ConversationView({ conversation }: { conversation: InboxRow }) {
           Send
         </button>
       </form>
+      )}
     </div>
   );
 }

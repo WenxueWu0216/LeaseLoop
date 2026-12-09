@@ -1,6 +1,13 @@
 export type Paginated<T> = { count: number; next: string | null; previous: string | null; results: T[] };
 
-export type Membership = { organization: { id: number; name: string; slug: string }; role: "PROPERTY_MANAGER" | "LEASING_AGENT" };
+export type Role = "OWNER" | "PROPERTY_MANAGER" | "LEASING_AGENT" | "READ_ONLY";
+/** Mirrors apps/accounts/roles.py; the server is the authority, this only hides UI. */
+export type Capability =
+  | "records.read" | "records.write" | "records.all" | "applications.approve"
+  | "inventory.read" | "inventory.write" | "team.view" | "team.manage"
+  | "audit.view" | "access_log.view";
+export type Organization = { id: number; name: string; slug: string };
+export type Membership = { organization: Organization; role: Role; role_label: string; capabilities: Capability[] };
 export type Me = { id: number; email: string; first_name: string; last_name: string; memberships: Membership[] };
 
 export type ProspectStatus =
@@ -104,3 +111,47 @@ export type Unit = {
 };
 
 export type ChatReply = { session: string; reply: string; handoff: boolean; tour_id: number | null };
+
+export type UserSummary = { id: number; email: string; first_name: string; last_name: string };
+
+export type TeamMember = { id: number; user: UserSummary; role: Role; role_label: string; created_at: string };
+
+export type Invitation = {
+  id: number;
+  email: string;
+  role: Role;
+  status: "pending" | "accepted" | "revoked" | "expired";
+  invited_by: UserSummary | null;
+  created_at: string;
+  expires_at: string;
+};
+
+export type InvitePreview = {
+  organization: string;
+  email: string;
+  role: Role;
+  role_label: string;
+  status: Invitation["status"];
+  expires_at: string;
+  account_exists: boolean;
+};
+
+export type AccessChange = {
+  id: number;
+  timestamp: string;
+  action: "invite_sent" | "invite_revoked" | "invite_accepted" | "role_changed" | "member_removed";
+  actor: number | null;
+  actor_email: string;
+  target_user: number | null;
+  target_email: string;
+  from_role: Role | "";
+  to_role: Role | "";
+  ip: string | null;
+};
+
+export const ROLE_LABELS: Record<Role, string> = {
+  OWNER: "Owner",
+  PROPERTY_MANAGER: "Manager",
+  LEASING_AGENT: "Agent",
+  READ_ONLY: "Read-only",
+};
