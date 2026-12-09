@@ -44,9 +44,19 @@ flowchart LR
 ## Features
 
 - **Multi-tenancy and RBAC.** A base viewset scopes every query to the caller's organization:
-  other tenants' IDs return 404, and foreign-key references to them are rejected. Managers
-  run the whole org. Agents see and edit only prospects and tours that are theirs or
-  unassigned, and can't approve applications.
+  other tenants' IDs return 404, and foreign-key references to them are rejected. Each
+  membership has a role: owner, manager, agent or read-only. One capability table is
+  enforced by DRF permission classes on every endpoint and mirrored in the React UI.
+  Managers run the whole org. Agents see and edit only prospects and tours that are theirs
+  or unassigned, and can't approve applications. Read-only members see everything and
+  change nothing.
+- **Identity and access management.** See [docs/access.md](docs/access.md).
+  - OpenID Connect single sign-on (local Keycloak via `docker compose --profile sso`, or
+    Google) next to password login.
+  - Owners invite people by email with a role. Invites are single-use and expire.
+  - Removing a member revokes their tokens and sessions at once.
+  - An owner-only access log records who changed whose access, when, and from which role
+    to which.
 - **Renter journey.** The pipeline runs inquiry → prospect → tour → application (submit,
   approve) → lease (create, sign) → renewal. Each transition is guarded, so steps can't be
   done out of order.
@@ -112,8 +122,10 @@ docker compose up --build
 docker compose exec django python manage.py seed_demo --prospects 100000
 ```
 
-- App: http://localhost:5173 (sign in as `manager@org1.demo` / `demo1234!`, or
-  `agent1@org1.demo`)
+- App: http://localhost:5173. Sign in as `owner@org1.demo`, `manager@org1.demo`,
+  `agent1@org1.demo` or `viewer@org1.demo` (read-only), all with `demo1234!`.
+- Single sign-on: `docker compose --profile sso up` with `OIDC_ENABLED=true` in `.env`; see
+  [docs/access.md](docs/access.md#local-keycloak-free).
 - API docs: http://localhost:8000/api/docs/
 - Chat widget: http://localhost:5173/chat/&lt;property id&gt;
 - Sample webhooks: `python scripts/post_webhooks.py` posts each SendGrid and Twilio payload
@@ -126,9 +138,9 @@ The assistant uses a deterministic mock unless `LLM_PROVIDER=anthropic` and
 
 | Area | Result | Details |
 |---|---|---|
-| Backend tests (pytest-django) | 216 passing | models, tenancy (cross-tenant 404s), both roles, webhook idempotency, Celery retries and idempotency, assistant tools and guardrails, query counts, JWT, rate limits, audit log, security headers |
-| Frontend tests (Jest + RTL) | 22 passing | inbox, calendar (timezone, DST, optimistic update and rollback), availability grid, token refresh on 401, login |
-| End-to-end (Playwright) | 1 flow | webhook lead → inbox → tour → application → approval → signed lease |
+| Backend tests (pytest-django) | 696 passing | models, tenancy (cross-tenant 404s), every role on every endpoint (420 parametrized cases), invites and deprovisioning, OIDC, webhook idempotency, Celery retries and idempotency, assistant tools and guardrails, query counts, JWT revocation, rate limits, audit and access logs, security headers |
+| Frontend tests (Jest + RTL) | 52 passing | inbox, calendar (timezone, DST, optimistic update and rollback), availability grid, token refresh on 401, login and SSO, role gating, team page, invite acceptance |
+| End-to-end (Playwright) | 6 flows (3 need Keycloak) | webhook lead → signed lease; invite → accept → role change → removal → access log; role-gated pages; SSO through Keycloak (owner, agent, unverified email) |
 | Prospect list N+1 fix | 72 → 5 queries per page; p50 82.7 → 15.7 ms | [docs/perf.md](docs/perf.md) |
 | Load test, 100K prospects, 100 users (~78 req/s) | p95 across all endpoints **50 ms**, p99 76 ms, 0 errors | [docs/perf.md](docs/perf.md#5-follow-up-november-2026-deep-pages-list-index-and-an-inbox-regression) |
 | Deep pages and inbox (EXPLAIN-driven) | last-page DB time 38.7 → 7.0 ms; inbox page query 90.8 → 0.65 ms | [docs/perf.md](docs/perf.md#5-follow-up-november-2026-deep-pages-list-index-and-an-inbox-regression) |
@@ -186,20 +198,22 @@ CI (`.github/workflows/ci.yml`) runs on every push and pull request:
 
 ```
 backend/
-  apps/core/          tenancy mixin, RBAC permissions, rate limits, request-metrics middleware
-  apps/accounts/      users, JWT login/refresh/logout, organizations, memberships
+  apps/core/          tenancy mixin, role-based permission classes, rate limits, request metrics
+  apps/accounts/      users, JWT login/refresh/logout, OIDC, roles, memberships, invites
   apps/properties/    properties, units, policies
   apps/crm/           prospects, conversations, messages, tours, applications, leases
   apps/integrations/  webhooks, idempotency ledger, outbound messages, Celery jobs, ILS sync
   apps/assistant/     retrieval, tools, guardrails, providers, chat API
-  apps/audit/         append-only audit log and its read API
+  apps/audit/         append-only audit and access logs and their read APIs
 frontend/             React app, Jest tests, Playwright e2e
 evals/                150-inquiry eval, fixture, runner, results
-docs/                 perf.md, assistant.md, integrations.md, screenshots
+docs/                 access.md, perf.md, assistant.md, integrations.md, screenshots
+keycloak/             local Keycloak realm for single sign-on
 ```
 
 ## Further reading
 
+- [docs/access.md](docs/access.md): roles, SSO, invites, deprovisioning, access log
 - [docs/perf.md](docs/perf.md): N+1 diagnosis, query plans, load-test method and results
 - [docs/assistant.md](docs/assistant.md): assistant design, handoff rules, eval history
 - [docs/integrations.md](docs/integrations.md): webhooks, idempotency, retries, a real-worker run
