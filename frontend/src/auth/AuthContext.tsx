@@ -11,6 +11,13 @@ type Auth = {
   me: Me | undefined;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
+  /** Start a session from an access token the server already issued (e.g. invite accept). */
+  adoptSession: (access: string) => Promise<void>;
+  /** Re-read the profile, e.g. after joining an organization. */
+  reloadMe: () => Promise<void>;
+  /** The X-Organization in use (null: the user's only org). */
+  org: string | null;
+  selectOrg: (id: string) => void;
   logout: () => Promise<void>;
 };
 
@@ -19,6 +26,7 @@ const AuthContext = createContext<Auth | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
   const [status, setStatus] = useState<Status>("checking");
+  const [org, setOrg] = useState<string | null>(session.org);
   const me = useMe(status === "signed-in");
 
   useEffect(() => {
@@ -39,10 +47,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const { access } = await api<{ access: string }>("/auth/login/", {
       method: "POST", json: { email, password },
     });
+    await adoptSession(access);
+  }
+
+  async function reloadMe() {
+    await qc.invalidateQueries({ queryKey: ["me"] });
+  }
+
+  async function adoptSession(access: string) {
     session.access = access;
     const profile = await api<Me>("/auth/me/");
     // Users in several orgs work in their first one; the header picks it on every call.
     session.org = profile.memberships.length > 1 ? String(profile.memberships[0].organization.id) : null;
+    setOrg(session.org);
     qc.setQueryData(["me"], profile);
     setStatus("signed-in");
   }
@@ -53,13 +70,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       session.access = null;
       session.org = null;
+      setOrg(null);
       qc.clear();
       setStatus("signed-out");
     }
   }
 
+  // A session restored from the refresh cookie (reload, SSO) must also pick an org when
+  // the user belongs to several, or the API can't tell which one is meant.
+  const memberships = me.data?.memberships;
+  useEffect(() => {
+    if (!memberships) return;
+    const ids = memberships.map((m) => String(m.organization.id));
+    if (ids.length > 1 && !ids.includes(session.org ?? "")) session.org = ids[0];
+    if (ids.length <= 1) session.org = null;
+    setOrg(session.org);
+  }, [memberships]);
+
+  function selectOrg(id: string) {
+    session.org = id;
+    setOrg(id);
+    // Everything cached was answered for the other org, and possibly another role.
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
+  }
+
   const loading = status === "checking" || (status === "signed-in" && me.isLoading);
-  return <AuthContext.Provider value={{ me: me.data, loading, login, logout }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ me: me.data, loading, login, adoptSession, reloadMe, org, selectOrg, logout }}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): Auth {

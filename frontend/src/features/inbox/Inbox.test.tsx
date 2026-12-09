@@ -83,3 +83,11 @@ describe("ConversationView", () => {
     expect(screen.queryByRole("button", { name: "Use this reply" })).not.toBeInTheDocument();
   });
 });
+
+test("read-only members see the thread but get no reply box", async () => {
+  mockFetch([{ path: "/api/conversations/1/messages/", body: [] }]);
+  renderWithQuery(<ConversationView conversation={row()} canReply={false} />);
+  expect(await screen.findByText(/read-only access/)).toBeInTheDocument();
+  expect(screen.queryByLabelText("Reply")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Suggest reply" })).not.toBeInTheDocument();
+});
