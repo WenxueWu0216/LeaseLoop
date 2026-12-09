@@ -17,3 +17,6 @@ test-results/
 celerybeat-schedule*
 dump.rdb
 *.tsbuildinfo
+
+# Local file-based email (invite links in dev and e2e)
+backend/tmp/
