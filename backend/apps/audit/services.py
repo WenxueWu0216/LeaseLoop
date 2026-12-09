@@ -11,7 +11,7 @@ from rest_framework.throttling import BaseThrottle
 
 from apps.accounts.models import User
 
-from .models import AuditEvent
+from .models import AccessChange, AuditEvent
 
 # Bookkeeping fields that change on every save and say nothing about intent.
 IGNORED_FIELDS = {"id", "organization_id", "created_at", "updated_at"}
@@ -99,3 +99,30 @@ class AuditedViewSetMixin:
                 self.request, AuditEvent.Action.DELETE, instance, diff(snapshot(instance), {})
             )
             super().perform_destroy(instance)
+
+
+def record_access_change(
+    request,
+    *,
+    organization_id: int,
+    action: str,
+    target_email: str,
+    target_user: User | None = None,
+    from_role: str = "",
+    to_role: str = "",
+    actor: User | None = None,
+) -> AccessChange:
+    """Write one access-log row. Call inside the transaction that makes the change."""
+    if actor is None and request.user.is_authenticated:
+        actor = request.user
+    return AccessChange.objects.create(
+        organization_id=organization_id,
+        actor=actor,
+        actor_email=actor.email if actor else "",
+        target_user=target_user,
+        target_email=target_email,
+        action=action,
+        from_role=from_role or "",
+        to_role=to_role or "",
+        ip=client_ip(request),
+    )
