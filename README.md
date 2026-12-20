@@ -138,7 +138,7 @@ The assistant uses a deterministic mock unless `LLM_PROVIDER=anthropic` and
 
 | Area | Result | Details |
 |---|---|---|
-| Backend tests (pytest-django) | 696 passing | models, tenancy (cross-tenant 404s), every role on every endpoint (420 parametrized cases), invites and deprovisioning, OIDC, webhook idempotency, Celery retries and idempotency, assistant tools and guardrails, query counts, JWT revocation, rate limits, audit and access logs, security headers |
+| Backend tests (pytest-django) | 700 passing | models, tenancy (cross-tenant 404s), every role on every endpoint (420 parametrized cases), invites and deprovisioning, OIDC, webhook idempotency, Celery retries and idempotency, assistant tools and guardrails, query counts, JWT revocation, rate limits, audit and access logs, security headers |
 | Frontend tests (Jest + RTL) | 52 passing | inbox, calendar (timezone, DST, optimistic update and rollback), availability grid, token refresh on 401, login and SSO, role gating, team page, invite acceptance |
 | End-to-end (Playwright) | 6 flows (3 need Keycloak) | webhook lead → signed lease; invite → accept → role change → removal → access log; role-gated pages; SSO through Keycloak (owner, agent, unverified email) |
 | Prospect list N+1 fix | 72 → 5 queries per page; p50 82.7 → 15.7 ms | [docs/perf.md](docs/perf.md) |
