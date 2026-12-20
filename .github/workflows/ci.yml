@@ -181,6 +181,14 @@ jobs:
       # The Vite proxy rewrites Host, so the browser origin must be listed for the
       # Origin check on the auth endpoints (and Django's CSRF check).
       DJANGO_CSRF_TRUSTED_ORIGINS: http://127.0.0.1:5173
+      FRONTEND_URL: http://127.0.0.1:5173
+      # Invite emails go to files the access e2e test reads the invite link from.
+      EMAIL_BACKEND: django.core.mail.backends.filebased.EmailBackend
+      EMAIL_FILE_PATH: ${{ github.workspace }}/e2e-mail
+      E2E_MAIL_DIR: ${{ github.workspace }}/e2e-mail
+      # Several specs sign in from the same IP within a minute; keep the limiter on but
+      # out of their way (its behaviour is covered by backend tests).
+      THROTTLE_LOGIN_IP_RATE: 30/min
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -220,7 +228,7 @@ jobs:
             sleep 1
           done
           echo "stack did not come up"; cat ../vite.log ../gunicorn.log; exit 1
-      - name: Playwright (lead -> signed lease)
+      - name: Playwright (lead -> signed lease; invites, roles and deprovisioning)
         working-directory: frontend
         run: npx playwright test
       - uses: actions/upload-artifact@v4

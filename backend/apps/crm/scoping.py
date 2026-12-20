@@ -14,6 +14,6 @@ def tour_visibility(user) -> Q:
 
 
 def visible_prospects(qs: QuerySet, membership) -> QuerySet:
-    if membership.is_manager:
+    if membership.sees_all_records:
         return qs
     return qs.filter(prospect_visibility(membership.user))

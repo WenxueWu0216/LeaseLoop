@@ -2,14 +2,14 @@ import { useState } from "react";
 
 import { usePipeline, useProperties, useUnits } from "../../api/hooks";
 import type { ProspectDetail } from "../../api/types";
-import { useAuth } from "../../auth/AuthContext";
+import { useCan } from "../../auth/permissions";
 import { Badge, humanize } from "../../components/Badge";
 import { zonedToUtc } from "../../lib/time";
 
 /** Tour scheduling and the application → lease → signature steps for one prospect. */
 export function PipelineActions({ prospect }: { prospect: ProspectDetail }) {
-  const { me } = useAuth();
-  const isManager = me?.memberships[0]?.role === "PROPERTY_MANAGER";
+  const canWrite = useCan("records.write");
+  const canApprove = useCan("applications.approve");
   const properties = useProperties();
   const propertyId = prospect.interested_property?.id ?? properties.data?.results[0]?.id;
   const property = properties.data?.results.find((p) => p.id === propertyId);
@@ -40,6 +40,15 @@ export function PipelineActions({ prospect }: { prospect: ProspectDetail }) {
   }
 
   const unitLabel = (id: number) => open.find((u) => u.id === id)?.number ?? String(id);
+
+  if (!canWrite) {
+    return (
+      <section className="rounded-lg border bg-white p-4 text-sm text-slate-600" aria-label="Pipeline actions">
+        <h2 className="mb-1 font-medium text-slate-900">Next steps</h2>
+        You have read-only access, so pipeline actions are hidden.
+      </section>
+    );
+  }
 
   return (
     <section className="space-y-3 rounded-lg border bg-white p-4" aria-label="Pipeline actions">
@@ -78,7 +87,7 @@ export function PipelineActions({ prospect }: { prospect: ProspectDetail }) {
             {a.status === "DRAFT" && (
               <button type="button" className="rounded border px-2 py-1" onClick={() => actions.applicationAction.mutate({ id: a.id, action: "submit" }, { onError })}>Submit application</button>
             )}
-            {a.status === "SUBMITTED" && isManager && (
+            {a.status === "SUBMITTED" && canApprove && (
               <button type="button" className="rounded border px-2 py-1" onClick={() => actions.applicationAction.mutate({ id: a.id, action: "approve" }, { onError })}>Approve</button>
             )}
             {a.status === "APPROVED" && !lease && (

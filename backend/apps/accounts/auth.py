@@ -4,21 +4,24 @@ The access token (15 min) is returned in the response body and kept in memory by
 the browser client. The refresh token (7 days) only ever travels in an HttpOnly,
 SameSite=Strict cookie scoped to /api/auth/, so scripts in the page cannot read it
 and other sites cannot make the browser send it. Every refresh rotates it and
-blacklists the old one; logout blacklists the current one.
+blacklists the old one; logout blacklists the current one. Tokens carry the user's
+token version, so deprovisioning revokes all of them at once (see tokens.py).
 """
 
+import logging
 from contextlib import suppress
+from urllib.parse import urlencode
 
 from django.conf import settings
+from django.http import HttpResponseRedirect
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, NotFound
 from rest_framework.parsers import JSONParser
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.audit.services import record_login
@@ -28,6 +31,11 @@ from apps.core.throttling import (
     LoginUsernameThrottle,
     RefreshIPThrottle,
 )
+
+from . import oidc
+from .tokens import LoginSerializer, VersionedRefreshSerializer, issue_tokens
+
+logger = logging.getLogger(__name__)
 
 COOKIE_PATH = "/api/auth/"
 AccessResponse = inline_serializer("AccessResponse", {"access": serializers.CharField()})
@@ -91,9 +99,9 @@ class LoginView(AuthView):
     # Password guessing: 5/min per IP and 5/min per account (any IP).
     throttle_classes = [LoginIPThrottle, LoginUsernameThrottle]
 
-    @extend_schema(request=TokenObtainPairSerializer, responses=AccessResponse)
+    @extend_schema(request=LoginSerializer, responses=AccessResponse)
     def post(self, request):
-        serializer = TokenObtainPairSerializer(data=request.data, context={"request": request})
+        serializer = LoginSerializer(data=request.data, context={"request": request})
         try:
             serializer.is_valid(raise_exception=True)
         except AuthenticationFailed:  # wrong password, unknown or inactive account -> 401
@@ -117,7 +125,7 @@ class RefreshView(AuthView):
         token = refresh_token_from(request)
         if not token:
             raise InvalidToken("No refresh token.")
-        serializer = TokenRefreshSerializer(data={"refresh": token})
+        serializer = VersionedRefreshSerializer(data={"refresh": token})
         try:
             serializer.is_valid(raise_exception=True)
         except TokenError as exc:  # expired, blacklisted (reused) or tampered
@@ -142,3 +150,81 @@ class LogoutView(AuthView):
         response = Response(status=status.HTTP_204_NO_CONTENT)
         clear_refresh_cookie(response)
         return response
+
+
+# --- OpenID Connect ---------------------------------------------------------------------
+
+OIDCConfigResponse = inline_serializer(
+    "OIDCConfigResponse",
+    {"enabled": serializers.BooleanField(), "provider_name": serializers.CharField()},
+)
+
+
+class OIDCConfigView(AuthView):
+    """Whether single sign-on is offered, for the login page."""
+
+    throttle_classes = [AnonThrottle]
+
+    @extend_schema(responses=OIDCConfigResponse)
+    def get(self, request):
+        return Response(
+            {"enabled": settings.OIDC_ENABLED, "provider_name": settings.OIDC_PROVIDER_NAME}
+        )
+
+
+class OIDCLoginView(AuthView):
+    """Redirect to the identity provider. ``?next=/path`` is where to land afterwards."""
+
+    throttle_classes = [AnonThrottle]
+
+    @extend_schema(responses={302: None})
+    def get(self, request):
+        if not settings.OIDC_ENABLED:
+            raise NotFound("Single sign-on is not enabled.")
+        try:
+            url, login_state = oidc.begin(request.query_params.get("next"))
+        except oidc.OIDCError as exc:
+            logger.warning("oidc login failed: %s", exc)
+            return sso_error_redirect(exc.code)
+        response = HttpResponseRedirect(url)
+        response.set_cookie(
+            oidc.STATE_COOKIE,
+            login_state.dumps(),
+            max_age=oidc.STATE_MAX_AGE,
+            httponly=True,
+            secure=settings.JWT_REFRESH_COOKIE_SECURE,
+            # Lax, not Strict: the provider sends the browser back with a cross-site
+            # top-level GET, and the cookie must come along on that one request.
+            samesite="Lax",
+            path=oidc.STATE_COOKIE_PATH,
+        )
+        return response
+
+
+class OIDCCallbackView(AuthView):
+    """The provider redirects here with ?code&state; signs the user in like a login."""
+
+    throttle_classes = [AnonThrottle]
+
+    @extend_schema(responses={302: None})
+    def get(self, request):
+        if not settings.OIDC_ENABLED:
+            raise NotFound("Single sign-on is not enabled.")
+        try:
+            user, next_path = oidc.complete(
+                request.query_params, request.COOKIES.get(oidc.STATE_COOKIE)
+            )
+        except oidc.OIDCError as exc:
+            logger.warning("oidc callback failed: %s (%s)", exc.code, exc)
+            response = sso_error_redirect(exc.code)
+        else:
+            record_login(request, success=True, email=user.email, user=user, method="oidc")
+            access, refresh = issue_tokens(user)
+            response = HttpResponseRedirect(next_path)
+            set_refresh_cookie(response, refresh)
+        response.delete_cookie(oidc.STATE_COOKIE, path=oidc.STATE_COOKIE_PATH, samesite="Lax")
+        return response
+
+
+def sso_error_redirect(code: str) -> HttpResponseRedirect:
+    return HttpResponseRedirect(f"/login?{urlencode({'sso_error': code})}")

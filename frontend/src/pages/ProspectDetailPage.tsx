@@ -2,6 +2,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { useProspect, useUpdateProspect } from "../api/hooks";
 import type { ProspectStatus } from "../api/types";
+import { useCan } from "../auth/permissions";
 import { Badge, humanize } from "../components/Badge";
 import { PipelineActions } from "../features/pipeline/PipelineActions";
 
@@ -11,6 +12,7 @@ export function ProspectDetailPage() {
   const id = Number(useParams().id);
   const prospect = useProspect(id);
   const update = useUpdateProspect(id);
+  const canWrite = useCan("records.write");
   const p = prospect.data;
   if (prospect.isLoading) return <p className="p-6 text-slate-500">Loading…</p>;
   if (!p) return <p className="p-6 text-slate-500">Prospect not found.</p>;
@@ -22,7 +24,7 @@ export function ProspectDetailPage() {
         <h1 className="text-xl font-semibold">{`${p.first_name} ${p.last_name}`.trim() || p.email}</h1>
         <label className="text-sm">
           <span className="sr-only">Status</span>
-          <select aria-label="Pipeline status" value={p.status} onChange={(e) => update.mutate({ status: e.target.value as ProspectStatus })} className="rounded border px-2 py-1">
+          <select aria-label="Pipeline status" disabled={!canWrite} value={p.status} onChange={(e) => update.mutate({ status: e.target.value as ProspectStatus })} className="rounded border px-2 py-1">
             {STATUSES.map((s) => <option key={s} value={s}>{humanize(s)}</option>)}
           </select>
         </label>

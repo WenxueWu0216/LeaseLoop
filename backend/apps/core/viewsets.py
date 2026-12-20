@@ -1,8 +1,16 @@
-from django.db.models import QuerySet
-from rest_framework import viewsets
+from django.db import transaction
+from django.db.models import ProtectedError, QuerySet
+from rest_framework import status, viewsets
+from rest_framework.exceptions import APIException
 
-from apps.core.permissions import IsOrgMember
+from apps.core.permissions import OrgRolePermission
 from apps.core.tenancy import resolve_membership
+
+
+class Conflict(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "Other records still refer to this one, so it can't be deleted."
+    default_code = "protected"
 
 
 class OrgScopedViewSetMixin:
@@ -10,10 +18,12 @@ class OrgScopedViewSetMixin:
 
     Objects outside the org are simply absent from the queryset, so detail
     routes return 404 rather than 403 and never leak existence.
-    Subclasses add role-based narrowing in ``scope_for_agent``.
+    Writes need ``write_capability`` and reads ``read_capability`` (see
+    ``apps.accounts.roles``). Roles without ``records.all`` (agents) get the narrowing
+    subclasses define in ``scope_for_agent``.
     """
 
-    permission_classes = [IsOrgMember]
+    permission_classes = [OrgRolePermission]
 
     @property
     def membership(self):
@@ -25,7 +35,7 @@ class OrgScopedViewSetMixin:
 
     def get_queryset(self) -> QuerySet:
         qs = super().get_queryset().filter(organization=self.organization)
-        if not self.membership.is_manager:
+        if not self.membership.sees_all_records:
             qs = self.scope_for_agent(qs)
         return qs
 
@@ -41,6 +51,15 @@ class OrgScopedViewSetMixin:
 
     def perform_create(self, serializer):
         serializer.save(organization=self.organization)
+
+    def perform_destroy(self, instance):
+        # A row still referenced through a PROTECT foreign key (a prospect or unit with a
+        # lease) used to surface as a 500; answer 409 and keep it.
+        try:
+            with transaction.atomic():
+                super().perform_destroy(instance)
+        except ProtectedError:
+            raise Conflict() from None
 
 
 class OrgScopedModelViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):

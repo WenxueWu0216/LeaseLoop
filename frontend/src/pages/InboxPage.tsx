@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { type InboxFilter, useInbox } from "../api/hooks";
+import { useCan } from "../auth/permissions";
 import { ConversationList } from "../features/inbox/ConversationList";
 import { ConversationView } from "../features/inbox/ConversationView";
 
@@ -10,6 +11,7 @@ export function InboxPage() {
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [selected, setSelected] = useState<number | null>(null);
   const inbox = useInbox(filter);
+  const canReply = useCan("records.write");
   const rows = inbox.data?.results ?? [];
   const current = rows.find((r) => r.id === selected) ?? null;
 
@@ -35,7 +37,7 @@ export function InboxPage() {
         </div>
       </aside>
       <section className="min-w-0 flex-1 bg-slate-50">
-        {current ? <ConversationView key={current.id} conversation={current} /> : (
+        {current ? <ConversationView key={current.id} conversation={current} canReply={canReply} /> : (
           <p className="p-6 text-slate-500">Select a conversation.</p>
         )}
       </section>

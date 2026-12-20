@@ -115,7 +115,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "apps.accounts.tokens.VersionedJWTAuthentication",
         # Sessions stay for the Django admin and the browsable Swagger UI.
         "rest_framework.authentication.SessionAuthentication",
     ],
@@ -154,6 +154,37 @@ SIMPLE_JWT = {
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
 JWT_REFRESH_COOKIE = "ll_refresh"
+
+# Where people open the app; invite links point here.
+FRONTEND_URL = env("FRONTEND_URL", "http://localhost:5173")
+INVITE_TTL_HOURS = int(env("INVITE_TTL_HOURS", "72"))
+# Development prints email to the console; set EMAIL_BACKEND/EMAIL_HOST for real SMTP.
+EMAIL_BACKEND = env("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+EMAIL_HOST = env("EMAIL_HOST", "localhost")
+EMAIL_PORT = int(env("EMAIL_PORT", "25"))
+# For django.core.mail.backends.filebased.EmailBackend (the end-to-end tests read invites here).
+EMAIL_FILE_PATH = env("EMAIL_FILE_PATH", str(BASE_DIR / "tmp" / "mail"))
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "LeaseLoop <no-reply@leaseloop.local>")
+
+# OpenID Connect single sign-on (password login keeps working alongside it). The local
+# Keycloak realm in keycloak/ matches the defaults below; for Google use
+# https://accounts.google.com/.well-known/openid-configuration and your own client.
+OIDC_ENABLED = env_bool("OIDC_ENABLED", False)
+OIDC_PROVIDER_NAME = env("OIDC_PROVIDER_NAME", "Keycloak")
+OIDC_DISCOVERY_URL = env(
+    "OIDC_DISCOVERY_URL",
+    "http://localhost:8080/realms/leaseloop/.well-known/openid-configuration",
+)
+OIDC_CLIENT_ID = env("OIDC_CLIENT_ID", "leaseloop")
+OIDC_CLIENT_SECRET = env("OIDC_CLIENT_SECRET")
+OIDC_SCOPES = env("OIDC_SCOPES", "openid email profile")
+# Must be registered with the provider. It is on the app's own origin (the dev proxy
+# forwards /api) so the refresh cookie set by the callback belongs to the app.
+OIDC_REDIRECT_URI = (
+    env("OIDC_REDIRECT_URI") or f"{FRONTEND_URL.rstrip('/')}/api/auth/oidc/callback/"
+)
+if OIDC_ENABLED and not OIDC_CLIENT_SECRET:
+    raise ImproperlyConfigured("OIDC_ENABLED needs OIDC_CLIENT_SECRET.")
 # Off only for plain-http local development.
 JWT_REFRESH_COOKIE_SECURE = env_bool("JWT_REFRESH_COOKIE_SECURE", not DEBUG)
 

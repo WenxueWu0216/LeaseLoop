@@ -2,8 +2,8 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 
 import { api, query } from "./client";
 import type {
-  Application, InboxRow, Lease, Me, Message, Paginated, Property, ProspectDetail, ProspectRow,
-  ProspectStatus, Suggestion, Tour, Unit,
+  AccessChange, Application, InboxRow, Invitation, Lease, Me, Message, Paginated, Property,
+  ProspectDetail, ProspectRow, ProspectStatus, Role, Suggestion, TeamMember, Tour, Unit,
 } from "./types";
 
 export const useMe = (enabled: boolean) =>
@@ -159,6 +159,57 @@ export function usePipeline(prospectId: number) {
     }),
     signLease: useMutation({
       mutationFn: (leaseId: number) => api<Lease>(`/leases/${leaseId}/sign/`, { method: "POST" }),
+      onSuccess: refresh,
+    }),
+  };
+}
+
+// --- team, invites and the access log ---
+
+export const useTeam = (enabled = true) =>
+  useQuery({
+    queryKey: ["team"],
+    queryFn: () => api<Paginated<TeamMember>>("/memberships/?page_size=100"),
+    enabled,
+  });
+
+export const useInvitations = (enabled: boolean) =>
+  useQuery({
+    queryKey: ["invitations"],
+    queryFn: () => api<Paginated<Invitation>>("/invitations/?page_size=100"),
+    enabled,
+  });
+
+export const useAccessLog = (page: number) =>
+  useQuery({
+    queryKey: ["access-log", page],
+    queryFn: () => api<Paginated<AccessChange>>(`/access-log/${query({ page })}`),
+    placeholderData: keepPreviousData,
+  });
+
+export function useTeamActions() {
+  const qc = useQueryClient();
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["team"] });
+    qc.invalidateQueries({ queryKey: ["invitations"] });
+    qc.invalidateQueries({ queryKey: ["access-log"] });
+  };
+  return {
+    invite: useMutation({
+      mutationFn: (v: { email: string; role: Role }) => api<Invitation>("/invitations/", { method: "POST", json: v }),
+      onSuccess: refresh,
+    }),
+    revokeInvite: useMutation({
+      mutationFn: (id: number) => api(`/invitations/${id}/`, { method: "DELETE" }),
+      onSuccess: refresh,
+    }),
+    changeRole: useMutation({
+      mutationFn: (v: { id: number; role: Role }) =>
+        api<TeamMember>(`/memberships/${v.id}/`, { method: "PATCH", json: { role: v.role } }),
+      onSuccess: refresh,
+    }),
+    remove: useMutation({
+      mutationFn: (id: number) => api(`/memberships/${id}/`, { method: "DELETE" }),
       onSuccess: refresh,
     }),
   };

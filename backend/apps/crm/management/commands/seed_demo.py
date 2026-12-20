@@ -154,7 +154,7 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f"Seeded {opts['prospects']} prospects in {time.perf_counter() - started:.1f}s. "
-                f"Log in as manager@org1.demo / {DEMO_PASSWORD}"
+                f"Log in as owner@, manager@, agent1@ or viewer@org1.demo / {DEMO_PASSWORD}"
             )
         )
 
@@ -169,6 +169,16 @@ class Command(BaseCommand):
         Membership.objects.create(
             user=manager, organization=org, role=Membership.Role.PROPERTY_MANAGER
         )
+        # One person per remaining role, so every permission level can be tried out.
+        extra_roles = (("owner", Membership.Role.OWNER), ("viewer", Membership.Role.READ_ONLY))
+        for prefix, role in extra_roles:
+            person = User.objects.create(
+                email=f"{prefix}@org{n}.demo",
+                password=self.password_hash,
+                first_name=fake.first_name(),
+                last_name=fake.last_name(),
+            )
+            Membership.objects.create(user=person, organization=org, role=role)
         agents = []
         for a in range(opts["agents_per_org"]):
             agent = User.objects.create(

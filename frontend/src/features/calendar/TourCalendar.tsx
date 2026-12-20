@@ -11,11 +11,13 @@ type Props = {
   monday: string;
   tours: Tour[];
   onReschedule: (tour: Tour, start: string, end: string) => void;
+  /** Read-only members see the week but can't drag tours. */
+  readOnly?: boolean;
 };
 
-function TourCard({ tour }: { tour: Tour }) {
+function TourCard({ tour, readOnly }: { tour: Tour; readOnly: boolean }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
-    id: tour.id, data: { tour },
+    id: tour.id, data: { tour }, disabled: readOnly,
   });
   const style = transform ? { transform: `translate(${transform.x}px, ${transform.y}px)` } : undefined;
   return (
@@ -25,7 +27,7 @@ function TourCard({ tour }: { tour: Tour }) {
       {...listeners}
       {...attributes}
       data-testid={`tour-${tour.id}`}
-      className={`cursor-grab rounded border px-1.5 py-1 text-xs shadow-sm ${
+      className={`${readOnly ? "cursor-default" : "cursor-grab"} rounded border px-1.5 py-1 text-xs shadow-sm ${
         tour.booked_by === "ASSISTANT" ? "border-violet-300 bg-violet-50" : "border-sky-300 bg-sky-50"
       } ${isDragging ? "z-10 opacity-80 ring-2 ring-sky-400" : ""}`}
     >
@@ -51,7 +53,7 @@ function Cell({ id, children }: { id: string; children?: React.ReactNode }) {
   );
 }
 
-export function TourCalendar({ monday, tours, onReschedule }: Props) {
+export function TourCalendar({ monday, tours, onReschedule, readOnly = false }: Props) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor),
@@ -65,7 +67,7 @@ export function TourCalendar({ monday, tours, onReschedule }: Props) {
 
   function handleDragEnd(e: DragEndEvent) {
     const tour = e.active.data.current?.tour as Tour | undefined;
-    if (!tour || !e.over || e.over.id === tourCell(tour)) return;
+    if (readOnly || !tour || !e.over || e.over.id === tourCell(tour)) return;
     const target = rescheduleTarget(tour, String(e.over.id));
     if (target) onReschedule(tour, target.start, target.end);
   }
@@ -96,7 +98,7 @@ export function TourCalendar({ monday, tours, onReschedule }: Props) {
                   const id = cellId(d, slot);
                   return (
                     <Cell key={id} id={id}>
-                      {(byCell.get(id) ?? []).map((t) => <TourCard key={t.id} tour={t} />)}
+                      {(byCell.get(id) ?? []).map((t) => <TourCard key={t.id} tour={t} readOnly={readOnly} />)}
                     </Cell>
                   );
                 })}

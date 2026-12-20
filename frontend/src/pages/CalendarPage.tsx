@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { useProperties, useRescheduleTour, useTours } from "../api/hooks";
 import type { ApiError } from "../api/client";
+import { useCan } from "../auth/permissions";
 import { TourCalendar } from "../features/calendar/TourCalendar";
 import { addDays, mondayOf } from "../lib/time";
 
@@ -15,6 +16,7 @@ export function CalendarPage() {
   const tours = useTours(range);
   const reschedule = useRescheduleTour(range);
   const [error, setError] = useState("");
+  const canWrite = useCan("records.write");
 
   return (
     <div className="space-y-3 p-4">
@@ -25,12 +27,16 @@ export function CalendarPage() {
         <button type="button" className="rounded border px-3 py-1 text-sm" onClick={() => setMonday(addDays(monday, -7))}>← Prev week</button>
         <button type="button" className="rounded border px-3 py-1 text-sm" onClick={() => setMonday(mondayOf(new Date().toISOString().slice(0, 10)))}>This week</button>
         <button type="button" className="rounded border px-3 py-1 text-sm" onClick={() => setMonday(addDays(monday, 7))}>Next week →</button>
-        <span className="text-sm text-slate-500">Drag a tour to reschedule. Times are the property's local time.</span>
+        <span className="text-sm text-slate-500">
+          {canWrite ? "Drag a tour to reschedule. " : "Read-only access: tours can't be moved. "}
+          Times are the property's local time.
+        </span>
       </div>
       {error && <p role="alert" className="rounded bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
       <TourCalendar
         monday={monday}
         tours={tours.data?.results ?? []}
+        readOnly={!canWrite}
         onReschedule={(tour, start, end) => {
           setError("");
           reschedule.mutate({ id: tour.id, start, end }, {
