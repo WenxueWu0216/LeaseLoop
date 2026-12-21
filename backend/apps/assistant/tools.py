@@ -38,8 +38,19 @@ TOOL_DEFS = [
                 "min_beds": _nullable("integer"),
                 "max_rent": _nullable("number"),
                 "available_by": {**_nullable("string"), "description": "YYYY-MM-DD"},
+                "unit_number": {
+                    **_nullable("string"),
+                    "description": "Look up one unit by its number, e.g. when the renter names it",
+                },
             },
-            "required": ["property_id", "beds", "min_beds", "max_rent", "available_by"],
+            "required": [
+                "property_id",
+                "beds",
+                "min_beds",
+                "max_rent",
+                "available_by",
+                "unit_number",
+            ],
             "additionalProperties": False,
         },
     },
@@ -218,11 +229,13 @@ class ToolExecutor:
 
     # --- tools ---
 
-    def _search_units(self, property_id, beds, min_beds, max_rent, available_by):
+    def _search_units(self, property_id, beds, min_beds, max_rent, available_by, unit_number=None):
         prop = self._property(property_id)
         qs = Unit.objects.filter(
             property=prop, status__in=[Unit.Status.AVAILABLE, Unit.Status.NOTICE]
         )
+        if unit_number:
+            qs = qs.filter(number__iexact=unit_number.strip().lstrip("#"))
         if beds is not None:
             qs = qs.filter(beds=beds)
         if min_beds is not None:

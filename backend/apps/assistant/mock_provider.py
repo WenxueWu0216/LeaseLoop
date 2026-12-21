@@ -60,7 +60,34 @@ def parse_context(text: str) -> dict:
     q = re.search(r"<question>\s*(.*?)\s*</question>", text, re.S)
     ctx["question"] = q.group(1) if q else text
     ctx["excerpts"] = re.findall(r"^- \[(\w+)\] (.+)$", text, re.M)
+    ctx["history"] = re.findall(r"^- (renter|leasing): (.+)$", text, re.M)
     return ctx
+
+
+ORDINALS = {"first": 0, "second": 1, "third": 2, "1st": 0, "2nd": 1, "3rd": 2}
+
+
+def last_leasing(history: list[tuple[str, str]]) -> str:
+    return next((text.lower() for who, text in reversed(history) if who == "leasing"), "")
+
+
+def asked_for_tour_time(prior: str) -> bool:
+    return "which works best" in prior or "what day and time" in prior
+
+
+def units_mentioned(text: str) -> list[str]:
+    return re.findall(r"\bunit (\d{2,4}[a-z]?)\b", text)
+
+
+def carried_unit(q: str, history: list[tuple[str, str]]) -> str | None:
+    """The unit a follow-up means: 'the second one' picks from the units we last listed;
+    otherwise the unit we were last talking about."""
+    mentioned = units_mentioned(last_leasing(history))
+    if not mentioned:
+        return None
+    m = re.search(r"\b(" + "|".join(ORDINALS) + r")\b", q)
+    i = ORDINALS[m.group(1)] if m else 0
+    return mentioned[i] if i < len(mentioned) else None
 
 
 def parse_beds(q: str) -> int | None:
@@ -125,7 +152,15 @@ def parse_time(q: str) -> str | None:
         return "12:00"
     m = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)", q)
     if not m:
-        return None
+        # A bare "10:30" or "at 2": tours run 9:00-16:30, so 1-8 means afternoon.
+        bare = re.search(r"\b(\d{1,2}):(\d{2})\b", q) or re.search(r"\bat (\d{1,2})\b", q)
+        if not bare:
+            return None
+        hour = int(bare.group(1))
+        minute = int(bare.group(2)) if bare.lastindex == 2 else 0
+        if not 1 <= hour <= 12:
+            return None
+        return f"{hour + 12 if hour <= 8 else hour:02d}:{minute:02d}"
     hour, minute = int(m.group(1)) % 12, int(m.group(2) or 0)
     if m.group(3).startswith("p"):
         hour += 12
@@ -161,7 +196,12 @@ class MockProvider:
             return self._turn_call(f"mock_{step}_{name}", name, args)
 
         topics = [t for t, pat in TOPIC_PATTERNS if re.search(pat, q)]
-        wants_booking = bool(BOOKING.search(q))
+        prior = last_leasing(ctx["history"])
+        # A reply like "10:30 works" to our list of tour times continues the booking.
+        continues_booking = asked_for_tour_time(prior) and bool(
+            parse_time(q) or parse_date(q, today)
+        )
+        wants_booking = bool(BOOKING.search(q)) or continues_booking
         wants_units = bool(UNITS.search(q)) or unit_number(q) is not None
 
         if wants_booking:
@@ -176,6 +216,7 @@ class MockProvider:
                     "min_beds": None,
                     "max_rent": parse_max_rent(q),
                     "available_by": (d.isoformat() if (d := parse_move_by(q, today)) else None),
+                    "unit_number": unit_number(q),
                 },
             )
         topic = next((t for t in topics if t != "FEES" or "pet" not in q), None)
@@ -209,19 +250,20 @@ class MockProvider:
                     f"{r['start_local']}. We'll send a reminder the day before."
                 )
             return self._turn_text("That time was just taken. Could you pick another time?")
+        wanted = unit_number(q) or carried_unit(q, ctx["history"])
         if "search_units" not in results:
             return call(
                 "search_units",
                 {
                     "property_id": None,
-                    "beds": parse_beds(q),
+                    "beds": None if wanted else parse_beds(q),
                     "min_beds": None,
                     "max_rent": None,
                     "available_by": None,
+                    "unit_number": wanted,
                 },
             )
         units = results["search_units"].get("units", [])
-        wanted = unit_number(q)
         unit = (
             next((u for u in units if u["unit_number"].lower() == wanted), None)
             if wanted
@@ -235,6 +277,9 @@ class MockProvider:
                 )
             return self._turn_text("I don't see a matching unit available to tour right now.")
         day = parse_date(q, today)
+        prior = last_leasing(ctx["history"])
+        if day is None and asked_for_tour_time(prior):
+            day = parse_date(prior, today)
         if day is None:
             return self._turn_text(
                 f"Happy to set up a tour of unit {unit['unit_number']}! What day and time work "
