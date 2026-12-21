@@ -210,7 +210,8 @@ REDIS_URL = env("REDIS_URL", "redis://localhost:6379/0")
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
-        "LOCATION": env("CACHE_URL", REDIS_URL),
+        # An empty CACHE_URL (as in .env.example) means "use REDIS_URL".
+        "LOCATION": env("CACHE_URL") or REDIS_URL,
         "KEY_PREFIX": "leaseloop",
         "TIMEOUT": 300,
     }
