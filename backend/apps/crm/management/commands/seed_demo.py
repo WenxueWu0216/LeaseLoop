@@ -279,8 +279,29 @@ class Command(BaseCommand):
         self._seed_activity(org, prospects, units, agents, rng, now)
         self.stdout.write(f"  org {n}: {len(prospects)} prospects, {len(units)} units")
 
+    @staticmethod
+    def _slot(rng, now):
+        start = now + timedelta(days=rng.randint(0, 14), hours=rng.randint(9, 17))
+        return start.replace(minute=rng.choice([0, 30]), second=0, microsecond=0)
+
+    def _free_slot(self, rng, now, unit, pool, booked, tries=20):
+        """A (unit, start) no other SCHEDULED tour holds, or (unit, None) if none found.
+
+        The database refuses overlapping scheduled tours of a unit. Every seeded tour is
+        30 minutes on the :00/:30 grid, so two overlap exactly when their starts match.
+        """
+        for attempt in range(tries):
+            if attempt:
+                unit = rng.choice(pool)
+            start = self._slot(rng, now)
+            if (unit.pk, start) not in booked:
+                booked.add((unit.pk, start))
+                return unit, start
+        return unit, None
+
     def _seed_activity(self, org, prospects, units, agents, rng, now):
         conversations, messages, tours, applications = [], [], [], []
+        booked = set()  # (unit_id, start) of SCHEDULED tours, which may not overlap
         units_by_property = {}
         for u in units:
             units_by_property.setdefault(u.property_id, []).append(u)
@@ -325,15 +346,16 @@ class Command(BaseCommand):
             pool = units_by_property.get(p.interested_property_id) or units
             unit = rng.choice(pool)
             if p.status == Prospect.Status.TOUR_SCHEDULED or rng.random() < 0.1:
-                start = now + timedelta(days=rng.randint(0, 14), hours=rng.randint(9, 17))
-                status = Tour.Status.SCHEDULED
+                unit, start = self._free_slot(rng, now, unit, pool, booked)
+                status = Tour.Status.SCHEDULED if start else Tour.Status.CANCELED
+                start = start or self._slot(rng, now)
             else:
                 start = p.created_at + timedelta(days=rng.randint(1, 10), hours=rng.randint(9, 17))
                 status = rng.choices(
                     [Tour.Status.COMPLETED, Tour.Status.NO_SHOW, Tour.Status.CANCELED],
                     weights=[80, 10, 10],
                 )[0]
-            start = start.replace(minute=rng.choice([0, 30]), second=0, microsecond=0)
+                start = start.replace(minute=rng.choice([0, 30]), second=0, microsecond=0)
             tours.append(
                 Tour(
                     organization=org,

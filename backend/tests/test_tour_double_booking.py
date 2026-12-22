@@ -104,3 +104,61 @@ def test_simultaneous_reschedules_into_one_slot(monkeypatch, api_for, manager, o
     assert rejected.status_code == 400 and rejected.json() == OVERLAP_ERROR
     moved = Tour.objects.filter(unit=unit, start=start + timedelta(hours=3))
     assert moved.count() == 1
+
+
+def test_model_validation_reports_the_overlap(org):
+    """Admin forms run validate_constraints(); they get the same message, not a 500."""
+    from django.core.exceptions import ValidationError
+
+    unit = UnitFactory(property__organization=org)
+    start = timezone.now().replace(microsecond=0) + timedelta(days=3)
+    taken = TourFactory(prospect=ProspectFactory(organization=org), unit=unit, start=start)
+    clash = Tour(
+        organization=org,
+        prospect=taken.prospect,
+        unit=unit,
+        start=start + timedelta(minutes=10),
+        end=start + timedelta(minutes=40),
+    )
+    with pytest.raises(ValidationError, match="overlaps that time"):
+        clash.validate_constraints()
+    clash.status = Tour.Status.CANCELED  # only scheduled tours hold the slot
+    clash.validate_constraints()
+
+
+def test_migration_cancels_existing_overlaps_before_adding_the_constraint():
+    from django.db.migrations.executor import MigrationExecutor
+
+    before = [("crm", "0004_prospect_list_order_index")]
+    MigrationExecutor(connection).migrate(before)
+    try:
+        unit = UnitFactory()
+        prospect = ProspectFactory(organization=unit.organization)
+        start = timezone.now().replace(microsecond=0) + timedelta(days=3)
+
+        def tour(offset, **kw):
+            return TourFactory(
+                prospect=prospect, unit=unit, start=start + timedelta(minutes=offset), **kw
+            )
+
+        first = tour(0)  # [0, 30)
+        overlaps_first = tour(15, notes="Gate code 1234")  # [15, 45): canceled
+        overlaps_only_canceled = tour(40)  # [40, 70): fine once the one above is gone
+        already_canceled = tour(0, status=Tour.Status.CANCELED)
+        other_unit = TourFactory(prospect=prospect, start=start)
+    finally:
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+
+    def status(t):
+        t.refresh_from_db()
+        return t.status
+
+    assert status(first) == Tour.Status.SCHEDULED
+    assert status(overlaps_only_canceled) == Tour.Status.SCHEDULED
+    assert status(other_unit) == Tour.Status.SCHEDULED
+    assert status(already_canceled) == Tour.Status.CANCELED
+    assert status(overlaps_first) == Tour.Status.CANCELED
+    assert overlaps_first.notes == (
+        f"Gate code 1234\n[Canceled automatically: overlapped tour #{first.pk} of the same unit.]"
+    )

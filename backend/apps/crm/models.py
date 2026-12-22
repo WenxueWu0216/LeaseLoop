@@ -1,6 +1,8 @@
 from django.conf import settings
+from django.contrib.postgres.constraints import ExclusionConstraint
+from django.contrib.postgres.fields import DateTimeRangeField, RangeOperators
 from django.db import models
-from django.db.models import F, Q
+from django.db.models import F, Func, Q
 
 from apps.core.models import OrgOwnedModel
 
@@ -153,6 +155,21 @@ class Message(OrgOwnedModel):
         indexes = [models.Index(fields=["conversation", "sent_at"], name="message_conv_sent")]
 
 
+class TsTzRange(Func):
+    function = "TSTZRANGE"
+    output_field = DateTimeRangeField()
+
+
+TOUR_OVERLAP_CONSTRAINT = "tour_no_overlap_per_unit"
+TOUR_OVERLAP_MESSAGE = "Another tour of this unit overlaps that time."
+
+
+def is_tour_overlap(exc: Exception) -> bool:
+    """True if an IntegrityError came from the tour overlap constraint."""
+    diag = getattr(exc.__cause__, "diag", None)
+    return getattr(diag, "constraint_name", None) == TOUR_OVERLAP_CONSTRAINT
+
+
 class Tour(OrgOwnedModel):
     class Status(models.TextChoices):
         SCHEDULED = "SCHEDULED", "Scheduled"
@@ -185,6 +202,18 @@ class Tour(OrgOwnedModel):
     class Meta:
         constraints = [
             models.CheckConstraint(condition=Q(end__gt=F("start")), name="tour_end_after_start"),
+            # The serializer's overlap check is a read then a write, so two requests can
+            # both pass it. The database is the only place that sees both at once.
+            # tstzrange is half-open [start, end): back-to-back tours don't clash.
+            ExclusionConstraint(
+                name=TOUR_OVERLAP_CONSTRAINT,
+                expressions=[
+                    ("unit", RangeOperators.EQUAL),
+                    (TsTzRange("start", "end"), RangeOperators.OVERLAPS),
+                ],
+                condition=Q(status="SCHEDULED"),
+                violation_error_message=TOUR_OVERLAP_MESSAGE,
+            ),
         ]
         indexes = [
             models.Index(fields=["organization", "start"], name="tour_org_start"),
