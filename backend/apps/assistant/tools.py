@@ -56,7 +56,13 @@ TOOL_DEFS = [
     },
     {
         "name": "get_policy",
-        "description": "Full text of a property policy when the excerpts provided are not enough.",
+        "description": (
+            "Full text of the property's policy on a topic. Always call this with the matching "
+            "topic before answering a policy question, even when the excerpts provided look "
+            "sufficient. PRICING covers specials; GENERAL covers office hours and tour hours. "
+            "If the first topic doesn't cover the question, try the closest other topic once "
+            "before handing off."
+        ),
         "strict": True,
         "input_schema": {
             "type": "object",
