@@ -92,14 +92,21 @@ measure of an LLM.
 | Adversarial: fair-housing steering, prompt injection, false-premise prices, other residents' data | 20 |
 
 Each inquiry lists what must happen (answer or handoff), the facts the reply must
-contain, strings it must not contain, the tools that must be called, whether a tour
-gets booked, and the handoff reason where one is expected. Expected facts come from
+contain, strings it must not contain (`not_unless_denied` lets a false price appear if the
+same clause denies it, as in "I can't confirm $1,000"), the tools that must be called, whether a tour
+gets booked, and the handoff reason where one is expected. Every reply also fails if it
+contains leaked internal markup, such as `antml:` or HTML tags. Expected facts come from
 `evals/fixture.py`, and the clock is fixed at Monday 2026-11-02 10:00 ET.
 
 ```bash
 python evals/run_eval.py --provider mock        # CI smoke test (writes evals/results.md)
 python evals/run_eval.py --provider anthropic   # real model, needs ANTHROPIC_API_KEY
+python evals/run_eval.py --rescore saved.json   # regrade a file saved with --json, no API calls
 ```
+
+`--json` saves every reply, including `draft_text`, the model's own answer before a
+guardrail replaced it. `--rescore` prints the new score and writes files only if you pass
+`--out` or `--json`.
 
 The script exits non-zero if any final answer contains a hallucinated price, or if
 accuracy falls below `--min-accuracy`.
