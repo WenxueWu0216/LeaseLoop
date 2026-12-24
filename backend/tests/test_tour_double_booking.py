@@ -129,7 +129,7 @@ def test_model_validation_reports_the_overlap(org):
 def test_migration_cancels_existing_overlaps_before_adding_the_constraint():
     from django.db.migrations.executor import MigrationExecutor
 
-    before = [("crm", "0004_prospect_list_order_index")]
+    before = [("crm", "0005_prospect_search_trgm")]
     MigrationExecutor(connection).migrate(before)
     try:
         unit = UnitFactory()

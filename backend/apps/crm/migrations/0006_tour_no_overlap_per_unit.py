@@ -59,7 +59,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ("accounts", "0005_externalidentity"),
-        ("crm", "0004_prospect_list_order_index"),
+        ("crm", "0005_prospect_search_trgm"),
         ("properties", "0002_inbound_routing"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
