@@ -146,7 +146,7 @@ The assistant uses a deterministic mock unless `LLM_PROVIDER=anthropic` and
 | Deep pages and inbox (EXPLAIN-driven) | last-page DB time 38.7 → 7.0 ms; inbox page query 90.8 → 0.65 ms | [docs/perf.md](docs/perf.md#5-follow-up-november-2026-deep-pages-list-index-and-an-inbox-regression) |
 | Prospect search (pg_trgm indexes, EXPLAIN ANALYZE on a 100K-row copy of the table) | search COUNT 23.6 → 1.9 ms for a typical name; no-match searches 23.5 → 0.12 ms; not yet load-tested | [docs/perf.md](docs/perf.md#7-prospect-search-with-trigram-indexes-november-2026) |
 | Assistant eval, 150 inquiries, **mock provider** | 87.3% accuracy, **0 hallucinated prices**, handoff precision 0.92 / recall 0.95 | [evals/results.md](evals/results.md) |
-| Assistant eval, Claude | not run yet: needs an API key | `python evals/run_eval.py --provider anthropic` |
+| Assistant eval, same 150 inquiries, **Claude** (`claude-opus-5-5`) | v1 80.7% (rescored) → v2 **96.7%** accuracy, **0 hallucinated prices**; synthetic questions, one run per version | [v1](evals/results-claude-v1-rescored.md), [v2](evals/results-claude-v2.md), [history](docs/assistant.md#history-measured) |
 | Dependency scans | pip-audit 26 → 0 advisories; npm audit 30 → 4 (0 high, 4 accepted with reasons); Semgrep 0 findings | [SECURITY.md](SECURITY.md#dependency-and-static-analysis-results) |
 
 The mock-provider eval checks the pipeline, tools, guardrails and scoring. It doesn't measure
