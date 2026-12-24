@@ -138,6 +138,9 @@ from 6.30.6 to 7.18.7, which also fixes the two React Router advisories that wer
 above. The remaining advisories are moderate, in test and lint tooling (Jest, glob,
 minimatch).
 
+Later in December 2026, 15 new Django advisories made pip-audit fail against 5.2.17. Django
+went from 5.2.17 to 5.2.20, the 5.2 LTS patch release that fixes all of them.
+
 ## Performance cost
 
 A back-to-back load test against the version before this work (100 users, 100K
