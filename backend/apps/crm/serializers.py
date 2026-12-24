@@ -1,3 +1,6 @@
+from contextlib import contextmanager
+
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -80,10 +83,41 @@ class TourSerializer(AgentAssignmentMixin, serializers.ModelSerializer):
             if self.instance is not None:
                 clash = clash.exclude(pk=self.instance.pk)
             if clash.exists():
-                raise serializers.ValidationError(
-                    {"start": "Another tour of this unit overlaps that time."}
-                )
+                raise serializers.ValidationError({"start": models.TOUR_OVERLAP_MESSAGE})
         return attrs
+
+    # validate() reads before the write, so a concurrent request can take the slot in
+    # between; the exclusion constraint catches that. Answer it the same way as the
+    # check above (400) instead of letting the IntegrityError become a 500.
+    def create(self, validated_data):
+        status = validated_data.get("status", models.Tour.Status.SCHEDULED)
+        with self._guard_slot(validated_data["unit"], status):
+            return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        unit = validated_data.get("unit", instance.unit)
+        status = validated_data.get("status", instance.status)
+        with self._guard_slot(unit, status):
+            return super().update(instance, validated_data)
+
+    @contextmanager
+    def _guard_slot(self, unit, status):
+        try:
+            # Its own transaction (a savepoint if nested), so a refused write never
+            # poisons an outer one and the unit lock is held until commit.
+            with transaction.atomic():
+                if status == models.Tour.Status.SCHEDULED:
+                    # Writers of one unit take turns (as assistant bookings do). Without
+                    # this, two clashing inserts can each wait on the other inside the
+                    # constraint check, and Postgres breaks that deadlock with an error
+                    # that is not an IntegrityError.
+                    Unit.objects.select_for_update(no_key=True).get(pk=unit.pk)
+                yield
+        except IntegrityError as exc:
+            if not models.is_tour_overlap(exc):
+                raise
+            # A list, as is_valid() would have produced: same body as the check above.
+            raise serializers.ValidationError({"start": [models.TOUR_OVERLAP_MESSAGE]}) from None
 
 
 class TourCalendarSerializer(TourSerializer):

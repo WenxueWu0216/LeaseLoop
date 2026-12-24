@@ -6,10 +6,10 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 
-from apps.crm.models import Conversation, Prospect, Tour
+from apps.crm.models import Conversation, Prospect, Tour, is_tour_overlap
 from apps.properties.models import Property, PropertyPolicy, Unit
 
 TOUR_MINUTES = 30
@@ -216,16 +216,23 @@ class ToolExecutor:
             first + timedelta(minutes=TOUR_MINUTES * i)
             for i in range((CLOSE_HOUR - OPEN_HOUR) * 60 // TOUR_MINUTES)
         ]
-        taken = set(
+        taken = list(
             Tour.objects.filter(
                 unit=unit,
                 status=Tour.Status.SCHEDULED,
                 start__lt=candidates[-1] + timedelta(minutes=TOUR_MINUTES),
                 end__gt=candidates[0],
-            ).values_list("start", flat=True)
+            ).values_list("start", "end")
         )
         earliest = self.ctx.now + MIN_LEAD
-        return [c for c in candidates if c >= earliest and c not in taken]
+        length = timedelta(minutes=TOUR_MINUTES)
+        # Overlap, not just equal starts: staff can book off-grid (10:15) or longer tours,
+        # and the database refuses any slot that overlaps one.
+        return [
+            c
+            for c in candidates
+            if c >= earliest and not any(s < c + length and c < e for s, e in taken)
+        ]
 
     # --- tools ---
 
@@ -303,15 +310,25 @@ class ToolExecutor:
             Unit.objects.select_for_update().get(pk=unit.pk)
             if start not in self._open_slots(unit, start.date()):
                 raise ToolError("slot is not available; call check_tour_slots for open times")
-            tour = Tour.objects.create(
-                organization_id=self.ctx.organization_id,
-                prospect=prospect,
-                unit=unit,
-                agent=prospect.assigned_agent,
-                start=start,
-                end=start + timedelta(minutes=TOUR_MINUTES),
-                booked_by=Tour.BookedBy.ASSISTANT,
-            )
+            try:
+                # The unit lock only orders assistant bookings; a staff booking through
+                # the API can still win the slot, and the overlap constraint refuses ours.
+                with transaction.atomic():
+                    tour = Tour.objects.create(
+                        organization_id=self.ctx.organization_id,
+                        prospect=prospect,
+                        unit=unit,
+                        agent=prospect.assigned_agent,
+                        start=start,
+                        end=start + timedelta(minutes=TOUR_MINUTES),
+                        booked_by=Tour.BookedBy.ASSISTANT,
+                    )
+            except IntegrityError as exc:
+                if not is_tour_overlap(exc):
+                    raise
+                raise ToolError(
+                    "slot is not available; call check_tour_slots for open times"
+                ) from None
             if prospect.status in (Prospect.Status.NEW, Prospect.Status.CONTACTED):
                 prospect.status = Prospect.Status.TOUR_SCHEDULED
                 prospect.save(update_fields=["status", "updated_at"])

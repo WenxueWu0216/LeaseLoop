@@ -181,3 +181,36 @@ def test_tool_schemas_are_strict():
         schema = tool["input_schema"]
         assert tool["strict"] is True and schema["additionalProperties"] is False
         assert set(schema["required"]) == set(schema["properties"])
+
+
+def test_slots_overlapping_an_off_grid_tour_are_not_offered(ex, eval_data):
+    uid = unit_id(eval_data, "204")
+    start = datetime(2026, 11, 4, 10, 15, tzinfo=ET)  # staff booked off the half-hour grid
+    Tour.objects.create(
+        organization=eval_data["org"],
+        prospect=ProspectFactory(organization=eval_data["org"]),
+        unit_id=uid,
+        start=start,
+        end=start + timedelta(minutes=30),
+    )
+    out, _ = run(ex, "check_tour_slots", unit_id=uid, date="2026-11-04")
+    assert "10:00" not in out["slots"] and "10:30" not in out["slots"]
+    assert "09:30" in out["slots"] and "11:00" in out["slots"]
+
+
+def test_book_tour_losing_a_race_is_a_tool_error(ex, eval_data, prospect, monkeypatch):
+    """A staff booking can take the slot after the assistant's check; the database decides."""
+    uid = unit_id(eval_data, "204")
+    start = datetime(2026, 11, 4, 15, 0, tzinfo=ET)
+    Tour.objects.create(
+        organization=eval_data["org"],
+        prospect=ProspectFactory(organization=eval_data["org"]),
+        unit_id=uid,
+        start=start,
+        end=start + timedelta(minutes=30),
+    )
+    # The check ran before the staff tour was committed, so it still saw the slot free.
+    monkeypatch.setattr(ToolExecutor, "_open_slots", lambda self, unit, day: [start])
+    out, ok = run(ex, "book_tour", prospect_id=prospect.pk, unit_id=uid, slot="2026-11-04T15:00")
+    assert not ok and "not available" in out["error"]
+    assert not Tour.objects.filter(prospect=prospect).exists()

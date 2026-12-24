@@ -23,9 +23,10 @@ LIST_QUERIES = 5
 def make_prospects(org, agent, n):
     prop = PropertyFactory(organization=org)
     unit = UnitFactory(property=prop)
-    for _ in range(n):
+    for i in range(n):
         p = ProspectFactory(organization=org, assigned_agent=agent, interested_property=prop)
-        TourFactory(prospect=p, unit=unit, start=timezone.now() + timedelta(days=1))
+        # One hour apart: scheduled tours of a unit may not overlap.
+        TourFactory(prospect=p, unit=unit, start=timezone.now() + timedelta(days=1, hours=i))
         ConversationFactory(prospect=p)
 
 
