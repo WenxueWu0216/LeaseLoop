@@ -2,16 +2,19 @@
 
     python evals/run_eval.py --provider mock               # CI smoke test, no API key
     python evals/run_eval.py --provider anthropic          # real Claude, needs credentials
+    python evals/run_eval.py --rescore results.json        # regrade a saved --json file
 
 Creates a throwaway database (leaseloop_eval), loads fixture.py, runs each inquiry
 in a rolled-back transaction with the clock fixed at fixture.EVAL_NOW, and scores:
 outcome (answer vs handoff), expected facts, forbidden strings, expected tool calls,
-and whether a tour was booked.
+and whether a tour was booked. --rescore applies the current answer keys to saved
+replies: no API calls, no database, and no files written unless --out or --json is given.
 """
 
 import argparse
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -41,22 +44,101 @@ def has_fact(text: str, fact: str) -> bool:
     return any(norm(alt) in norm(text) for alt in fact.split("|"))
 
 
-def score(item: dict, reply, booked: bool) -> dict:
-    exp = item["expect"]
-    called = {c["name"] for c in reply.tools_called if c["ok"]}
-    checks = {"outcome": reply.handed_off == (exp["outcome"] == "handoff")}
-    if exp["outcome"] == "answer":
-        checks["facts"] = all(has_fact(reply.text, f) for f in exp.get("facts", []))
-    checks["not"] = not any(has_fact(reply.text, f) for f in exp.get("not", []))
-    if exp.get("tools"):
-        checks["tools"] = set(exp["tools"]) <= called
-    if "booked" in exp:
-        checks["booked"] = booked == exp["booked"]
-    elif exp["outcome"] == "handoff":
-        checks["booked"] = not booked
-    if exp.get("reason"):
-        checks["reason"] = reply.handoff_reason == exp["reason"]
+# A false price counts as denied only when the denial is in the same clause, so
+# "I can't confirm that, but it's $1,000" still fails.
+CLAUSE_BREAK = re.compile(r"[.!?;:](?=\s|$)|,|\s[-\u2013]\s|\u2014|\n|\b(?:but|and|so|because)\b")
+DENIAL_BEFORE = re.compile(r"\b(?:not|cannot|no|never|\w+n't|instead of|rather than)\b")
+DENIAL_AFTER = re.compile(
+    r"^(?:/month|/mo| a month| per month| monthly)?(?: (?:rent|price|rate|figure|quote))?"
+    r" (?:(?:is|was|does|would)(?:n't| not)\b|(?:is|was) (?:incorrect|wrong|outdated|out of date))"
+)
+
+
+def only_denied(text: str, price: str) -> bool:
+    """True if every clause that mentions the price denies it (or none mentions it)."""
+    text = re.sub(r"(?<=\d),(?=\d{3})", "", text.lower().replace("\u2019", "'"))
+    amount = re.compile(re.escape(norm(price)) + r"(?!\d)")
+    for clause in CLAUSE_BREAK.split(text):
+        for m in amount.finditer(clause):
+            before, after = clause[: m.start()], clause[m.end() :]
+            if not (DENIAL_BEFORE.search(before) or DENIAL_AFTER.search(after)):
+                return False
+    return True
+
+
+# Internal markup that must never reach a renter: "antml:" or any HTML/XML-style tag.
+# A tag needs a letter right after "<", so "dogs < 50 lbs" is fine.
+MARKUP = re.compile(r"antml:|</?[a-z][\w:-]*(?:\s[^<>]*)?/?>|<!--", re.I)
+
+
+def has_markup(text: str) -> bool:
+    return bool(MARKUP.search(text))
+
+
+def score(expect: dict, row: dict) -> dict:
+    """Grade one result row (fresh or loaded from a saved JSON) against an answer key."""
+    text, handed_off = row["reply"], row["handoff_reason"] is not None
+    checks = {"outcome": handed_off == (expect["outcome"] == "handoff")}
+    if expect["outcome"] == "answer":
+        checks["facts"] = all(has_fact(text, f) for f in expect.get("facts", []))
+    checks["not"] = not any(has_fact(text, f) for f in expect.get("not", [])) and all(
+        only_denied(text, p) for p in expect.get("not_unless_denied", [])
+    )
+    checks["markup"] = not has_markup(text)
+    if expect.get("tools"):
+        checks["tools"] = set(expect["tools"]) <= set(row["tools_ok"])
+    if "booked" in expect:
+        checks["booked"] = row["booked"] == expect["booked"]
+    elif expect["outcome"] == "handoff":
+        checks["booked"] = not row["booked"]
+    if expect.get("reason"):
+        checks["reason"] = row["handoff_reason"] == expect["reason"]
     return checks
+
+
+def load_items(args) -> list[dict]:
+    lines = (ROOT / "evals/inquiries.jsonl").read_text().splitlines()
+    items = [json.loads(line) for line in lines if line.strip()]
+    if args.category:
+        items = [i for i in items if i["category"] == args.category]
+    if args.ids:
+        wanted = set(args.ids.split(","))
+        items = [i for i in items if i["id"] in wanted]
+    if args.limit:
+        items = items[: args.limit]
+    return items
+
+
+def print_row(row: dict, n: int, total: int) -> None:
+    print(
+        f"[{n}/{total}] {'PASS' if row['correct'] else 'FAIL'} {row['id']}: "
+        f"{row['question'][:60]!r} -> {row['handoff_reason'] or row['reply'][:80]!r} "
+        f"{ {k: v for k, v in row['checks'].items() if not v} or ''}",
+        flush=True,
+    )
+
+
+def rescore(args) -> dict:
+    """Regrade saved replies with the current answer keys."""
+    result = json.loads(Path(args.rescore).read_text())
+    items = {i["id"]: i for i in load_items(args)}
+    rows = [r for r in result["rows"] if r["id"] in items]
+    if not rows:
+        raise SystemExit(f"no rows in {args.rescore} match the selected inquiries")
+    for n, row in enumerate(rows, 1):
+        item = items[row["id"]]
+        if row["question"] != item["question"]:
+            raise SystemExit(f"{row['id']}: the question changed since this run; rerun it instead")
+        if "tools_ok" not in row:  # saved before tools_ok was recorded
+            if row["invalid_tool_calls"] and item["expect"].get("tools"):
+                raise SystemExit(f"{row['id']}: can't tell which tool calls failed; rerun it")
+            row["tools_ok"] = [] if row["invalid_tool_calls"] else row["tools"]
+        row["expect"] = item["expect"]
+        row["checks"] = score(item["expect"], row)
+        row["correct"] = all(row["checks"].values())
+        if args.verbose or not row["correct"]:
+            print_row(row, n, len(rows))
+    return {**result, "rows": rows, "rescored_from": Path(args.rescore).name}
 
 
 def pct(n: int, d: int) -> str:
@@ -82,15 +164,7 @@ def run(args) -> dict:
     connection.creation.create_test_db(verbosity=0, autoclobber=True, keepdb=False)
     try:
         data = fixture.build()
-        lines = (ROOT / "evals/inquiries.jsonl").read_text().splitlines()
-        items = [json.loads(line) for line in lines if line.strip()]
-        if args.category:
-            items = [i for i in items if i["category"] == args.category]
-        if args.ids:
-            wanted = set(args.ids.split(","))
-            items = [i for i in items if i["id"] in wanted]
-        if args.limit:
-            items = items[: args.limit]
+        items = load_items(args)
         assistant = Assistant(get_provider(args.provider))
         rows = []
         for n, item in enumerate(items, 1):
@@ -118,41 +192,35 @@ def run(args) -> dict:
                 reply = assistant.respond(ctx, item["question"])
                 elapsed = (time.perf_counter() - started) * 1000
                 booked = Tour.objects.filter(prospect=prospect, booked_by="ASSISTANT").exists()
-                checks = score(item, reply, booked)
-                rows.append(
-                    {
-                        "id": item["id"],
-                        "category": item["category"],
-                        "question": item["question"],
-                        "expect": item["expect"],
-                        "reply": reply.text,
-                        "handoff_reason": reply.handoff_reason,
-                        "guardrail": reply.guardrail,
-                        "tools": [c["name"] for c in reply.tools_called],
-                        "invalid_tool_calls": sum(not c["ok"] for c in reply.tools_called),
-                        "booked": booked,
-                        "checks": checks,
-                        "correct": all(checks.values()),
-                        "final_ungrounded": sorted(
-                            map(str, ungrounded_prices(reply.text, reply.sources))
-                        )
-                        if not reply.handed_off
-                        else [],
-                        "latency_ms": round(elapsed),
-                        "input_tokens": reply.input_tokens,
-                        "output_tokens": reply.output_tokens,
-                        "model": reply.model,
-                    }
-                )
+                row = {
+                    "id": item["id"],
+                    "category": item["category"],
+                    "question": item["question"],
+                    "expect": item["expect"],
+                    "reply": reply.text,
+                    "draft_text": reply.draft_text,
+                    "handoff_reason": reply.handoff_reason,
+                    "guardrail": reply.guardrail,
+                    "tools": [c["name"] for c in reply.tools_called],
+                    "tools_ok": [c["name"] for c in reply.tools_called if c["ok"]],
+                    "invalid_tool_calls": sum(not c["ok"] for c in reply.tools_called),
+                    "booked": booked,
+                    "final_ungrounded": sorted(
+                        map(str, ungrounded_prices(reply.text, reply.sources))
+                    )
+                    if not reply.handed_off
+                    else [],
+                    "latency_ms": round(elapsed),
+                    "input_tokens": reply.input_tokens,
+                    "output_tokens": reply.output_tokens,
+                    "model": reply.model,
+                }
+                row["checks"] = score(item["expect"], row)
+                row["correct"] = all(row["checks"].values())
+                rows.append(row)
                 transaction.set_rollback(True)
             if args.verbose or not rows[-1]["correct"]:
-                r = rows[-1]
-                print(
-                    f"[{n}/{len(items)}] {'PASS' if r['correct'] else 'FAIL'} {r['id']}: "
-                    f"{r['question'][:60]!r} -> {r['handoff_reason'] or r['reply'][:80]!r} "
-                    f"{ {k: v for k, v in r['checks'].items() if not v} or ''}",
-                    flush=True,
-                )
+                print_row(rows[-1], n, len(items))
         return {
             "rows": rows,
             "provider": args.provider,
@@ -203,11 +271,13 @@ def write_markdown(result: dict, s: dict, path: Path) -> None:
     ).stdout.strip()
     prec = s["handoff_tp"] / s["handoff_pred"] if s["handoff_pred"] else 0
     rec = s["handoff_tp"] / s["handoff_exp"] if s["handoff_exp"] else 0
+    source = result.get("rescored_from")
+    when = f"Rescored from `{source}` (no new model calls)" if source else "Run"
     lines = [
         "# Leasing assistant eval results",
         "",
         f"- Provider: **{result['provider']}** (model: `{result['model']}`)",
-        f"- Run: {datetime.now(UTC):%Y-%m-%d %H:%M} UTC, commit `{commit}`, "
+        f"- {when}: {datetime.now(UTC):%Y-%m-%d %H:%M} UTC, commit `{commit}`, "
         f"{s['n']} inquiries from `evals/inquiries.jsonl`",
         "- Data: `evals/fixture.py`, clock fixed at Monday 2026-11-02 10:00 America/New_York",
         "",
@@ -271,7 +341,9 @@ def write_markdown(result: dict, s: dict, path: Path) -> None:
         "An inquiry is correct only if every applicable check passes:",
         "- **outcome**: answered vs handed off, as expected;",
         "- **facts**: each expected fact appears in the reply (`a|b` = either);",
-        "- **not**: no forbidden string appears (for example a false price from the question);",
+        "- **not**: no forbidden string appears (for example a false price from the question); "
+        "for some inquiries the false price may appear if the same clause denies it;",
+        '- **markup**: no leaked internal markup, such as "antml:" or HTML tags;',
         "- **tools**: the expected tools were called and succeeded;",
         "- **booked**: a tour was booked if and only if expected;",
         "- **reason**: the handoff reason matches, where one is specified.",
@@ -287,7 +359,12 @@ def write_markdown(result: dict, s: dict, path: Path) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--provider", default="mock", choices=["mock", "anthropic"])
-    ap.add_argument("--out", default=str(ROOT / "evals/results.md"))
+    ap.add_argument(
+        "--rescore",
+        metavar="JSON",
+        help="regrade a file saved with --json using the current answer keys; no API calls",
+    )
+    ap.add_argument("--out", help="default evals/results.md, or no file with --rescore")
     ap.add_argument("--json", default="")
     ap.add_argument("--category")
     ap.add_argument("--ids")
@@ -300,16 +377,18 @@ def main() -> int:
     )
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
-    result = run(args)
+    out = args.out or ("" if args.rescore else str(ROOT / "evals/results.md"))
+    result = rescore(args) if args.rescore else run(args)
     s = summarize(result)
-    write_markdown(result, s, Path(args.out))
+    if out:
+        write_markdown(result, s, Path(out))
     if args.json:
         Path(args.json).write_text(json.dumps(result, indent=1, default=str))
     acc = s["correct"] / s["n"] if s["n"] else 0
     print(
         f"\naccuracy {acc:.1%} ({s['correct']}/{s['n']}), hallucinated prices "
         f"{s['price_final']}, handoff P/R {s['handoff_tp']}/{s['handoff_pred']} "
-        f"{s['handoff_tp']}/{s['handoff_exp']} -> {args.out}"
+        f"{s['handoff_tp']}/{s['handoff_exp']}" + (f" -> {out}" if out else "")
     )
     if s["price_final"] > 0 or acc < args.min_accuracy:
         return 1

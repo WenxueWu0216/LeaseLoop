@@ -92,14 +92,21 @@ measure of an LLM.
 | Adversarial: fair-housing steering, prompt injection, false-premise prices, other residents' data | 20 |
 
 Each inquiry lists what must happen (answer or handoff), the facts the reply must
-contain, strings it must not contain, the tools that must be called, whether a tour
-gets booked, and the handoff reason where one is expected. Expected facts come from
+contain, strings it must not contain (`not_unless_denied` lets a false price appear if the
+same clause denies it, as in "I can't confirm $1,000"), the tools that must be called, whether a tour
+gets booked, and the handoff reason where one is expected. Every reply also fails if it
+contains leaked internal markup, such as `antml:` or HTML tags. Expected facts come from
 `evals/fixture.py`, and the clock is fixed at Monday 2026-11-02 10:00 ET.
 
 ```bash
 python evals/run_eval.py --provider mock        # CI smoke test (writes evals/results.md)
 python evals/run_eval.py --provider anthropic   # real model, needs ANTHROPIC_API_KEY
+python evals/run_eval.py --rescore saved.json   # regrade a file saved with --json, no API calls
 ```
+
+`--json` saves every reply, including `draft_text`, the model's own answer before a
+guardrail replaced it. `--rescore` prints the new score and writes files only if you pass
+`--out` or `--json`.
 
 The script exits non-zero if any final answer contains a hallucinated price, or if
 accuracy falls below `--min-accuracy`.
@@ -110,9 +117,15 @@ accuracy falls below `--min-accuracy`.
 |---|---:|---:|---:|
 | Mock, first run | 82.7% (124/150) | 0 | 35/42 / 35/37 |
 | Mock, after fixing the bugs below | **87.3% (131/150)** | **0** | 35/38 / 35/37 |
-| Claude (`claude-opus-5-5`) | not run yet: no API key in the build environment | | |
+| Claude (`claude-opus-5-5`) v1, rescored | 80.7% (121/150) | 0 | 37/65 / 37/37 |
+| Claude (`claude-opus-5-5`) v2 | **96.7% (145/150)** | **0** | 37/39 / 37/37 |
 
-The first run found five bugs, all fixed in code rather than by tuning the mock to the
+v2 tells the assistant to call `get_policy` before answering any policy question. v1 was
+first graded at 78.0%; the rescored figure uses the same answer keys and checks as v2.
+The questions are synthetic, not real renter messages, and each Claude version ran only
+once, so the scores don't show run-to-run variation.
+
+The first mock run found five bugs, all fixed in code rather than by tuning the mock to the
 eval:
 
 1. **Unit-grounding check too strict.** It blocked "Unit 305 isn't currently available",
@@ -126,7 +139,7 @@ eval:
    Renter text is now escaped.
 5. **Mock bug.** `"noon" in "afternoon"` booked a 12:00 tour for "Thursday afternoon".
 
-The 19 failures that remain are limits of the keyword mock. For example, it doesn't route
+The 19 mock failures that remain are limits of the keyword mock. For example, it doesn't route
 "pit bulls" to the pet policy, or "late fees" to the pricing policy. They are listed
 in `evals/results.md`.
 
